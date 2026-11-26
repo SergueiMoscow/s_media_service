@@ -12,7 +12,7 @@ from starlette.status import HTTP_200_OK, HTTP_400_BAD_REQUEST
 
 from api.app import app
 from db.connector import AsyncSession
-from db.models import Storage, File
+from db.models import Storage, File, StorageStatistic
 from repositories.catalog import get_file_by_name
 from services.new_file import save_uploaded_file
 from common.utils import get_header_user_id  # для мока
@@ -265,3 +265,46 @@ async def test_upload_tags_as_comma_string(
     assert response.status_code == 200
     file_data = response.json()["file"]
     assert file_data["tags"] == ["dog", "walk", "park"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('apply_migrations')
+@patch('common.utils.get_header_user_id')
+async def test_upload_with_existing_statistic(
+    mock_get_user_id,
+    created_storage_with_upload: Storage,
+    test_file_content: bytes,
+    monkeypatch,
+):
+    """
+    Загрузка не должна падать при наличии строки storage_statistic:
+    раньше код пытался обновить несуществующие поля statistic.total_files/used_space.
+    """
+    user_id = created_storage_with_upload.user_id
+    mock_get_user_id.return_value = user_id
+
+    async with AsyncSession() as session:
+        session.add(
+            StorageStatistic(
+                id=uuid4().int % (2**63 - 1),
+                storage_id=created_storage_with_upload.id,
+                path=created_storage_with_upload.path,
+                files_count=0,
+                folders_count=0,
+                size=0,
+            )
+        )
+        await session.commit()
+
+    fixed_date = datetime(2025, 1, 3)
+    monkeypatch.setattr('services.new_file.datetime', MagicMock(now=lambda: fixed_date))
+
+    response = client.post(
+        "/upload",
+        params={"original_filename": "stat.jpg"},
+        headers={"X-User-ID": str(user_id)},
+        content=test_file_content,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["file"]["filename"] == "stat.jpg"

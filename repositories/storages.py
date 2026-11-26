@@ -72,3 +72,19 @@ async def find_storage_by_path(session, full_path: str) -> Optional[Storage]:
         if storage is not None:
             return storage
     return None
+
+
+async def find_storages_by_path(session, full_path: str) -> list[Storage]:
+    """
+    Возвращает все хранилища на самой глубокой папке, содержащей full_path.
+    Если на этой папке несколько записей storages — возвращает их все.
+    """
+    full_path_parts = full_path.split('/')
+    for i in range(len(full_path_parts), 0, -1):
+        path = '/'.join(full_path_parts[:i])
+        statement = select(Storage).filter((Storage.path == path) | (Storage.path == path + '/'))
+        result = await session.execute(statement)
+        storages = result.scalars().all()
+        if storages:
+            return list(storages)
+    return []

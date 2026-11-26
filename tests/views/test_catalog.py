@@ -31,7 +31,6 @@ from schemas.storage import Emoji
 async def test_add_or_change_data_by_file_name(client, created_storage, key, value, func):
     extra_param = {key: value}
     data = CatalogFileRequest(
-        user_id=str(created_storage.user_id),
         ip='127.0.0.1',
         filename='folder.png',
         storage_id=created_storage.id,
@@ -40,7 +39,8 @@ async def test_add_or_change_data_by_file_name(client, created_storage, key, val
     )
 
     json = data.model_dump(mode='json')
-    response = client.post('/catalog', json=json)
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    response = client.post('/catalog', json=json, headers=headers)
     response_result = response.json()['result']
     assert func(response_result, key, value)
 
@@ -75,7 +75,6 @@ def test_get_main_page(client, create_file_with_tags_and_emoji, faker):
 @pytest.mark.usefixtures('apply_migrations')
 def test_add_multiple_tags_and_delete_tag(client, created_storage, faker):
     data = CatalogFileRequest(
-        user_id=str(created_storage.user_id),
         ip='127.0.0.1',
         filename='folder.png',
         storage_id=created_storage.id,
@@ -84,7 +83,8 @@ def test_add_multiple_tags_and_delete_tag(client, created_storage, faker):
     )
 
     json = data.model_dump(mode='json')
-    response = client.post('/catalog', json=json)
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    response = client.post('/catalog', json=json, headers=headers)
     response_result = response.json()['result']
     for _, tag_name in enumerate(data.tags):
         assert tag_name in response_result['tags']
@@ -92,7 +92,7 @@ def test_add_multiple_tags_and_delete_tag(client, created_storage, faker):
     tag_to_remove = data.tags[faker.random_int(min=0, max=len(data.tags) - 1)]
     data.tags = []
     data.remove_tag = tag_to_remove
-    response = client.post('/catalog', json=json)
+    response = client.post('/catalog', json=json, headers=headers)
     response_result = response.json()['result']
     assert tag_to_remove not in response_result['tags']
 

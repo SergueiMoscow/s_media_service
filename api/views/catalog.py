@@ -30,7 +30,10 @@ router = APIRouter(prefix='/catalog')
 
 
 @router.post('')
-async def add_or_change_data(data: CatalogFileRequest) -> CatalogFileResponse:
+async def add_or_change_data(
+    data: CatalogFileRequest, user_id: uuid.UUID = Depends(get_header_user_id)
+) -> CatalogFileResponse:
+    data.user_id = user_id
     result = await file_add_data_service(data)
     return CatalogFileResponse(result=result)
 

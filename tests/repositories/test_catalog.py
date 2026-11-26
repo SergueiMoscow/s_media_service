@@ -76,7 +76,7 @@ async def test_get_catalog_files_filter_note(storage, create_file_with_tags_and_
     assert len(result) <= settings.PER_PAGE
     for file in result:
         assert isinstance(file, File)
-        assert search_word in file.note
+        assert search_word.lower() in file.note.lower()
 
 
 @pytest.mark.usefixtures('apply_migrations')

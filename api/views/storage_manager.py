@@ -5,7 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse, StreamingResponse
 
-from common.exceptions import BadRequest
+from common.exceptions import BadRequest, BaseApiException
 from common.settings import settings
 from common.utils import get_header_user_id
 from schemas.catalog import CatalogFileRequest, CatalogFileResponse
@@ -68,6 +68,8 @@ async def get_storage_collage(storage_id: uuid.UUID, folder: str) -> StreamingRe
             storage_id=storage_id,
             folder=folder,
         )
+    except BaseApiException:
+        raise
     except ValueError as e:
         raise BadRequest(error_code='400', error_message=e.args[0])
     except Exception as e:

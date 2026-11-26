@@ -1,7 +1,7 @@
 import uuid
 from typing import Optional
 
-from common.exceptions import BadRequest, InvalidKey, NotAllowed, NotFound
+from common.exceptions import BadRequest, Forbidden, InvalidKey, NotFound
 from common.settings import settings
 from db.connector import AsyncSession
 from db.models import Storage
@@ -22,6 +22,7 @@ async def create_storage_service(new_storage: CreateStorage) -> Storage:
         user_id=new_storage.user_id,
         name=new_storage.name,
         path=new_storage.path,
+        can_add=new_storage.can_add,
         created_by=new_storage.created_by,
     )
     async with AsyncSession() as session:
@@ -35,6 +36,11 @@ async def create_storage_service(new_storage: CreateStorage) -> Storage:
 async def get_storage_by_id_service(storage_id: uuid) -> Storage:
     async with AsyncSession() as session:
         storage = await get_storage_by_id(session=session, storage_id=storage_id)
+        if storage is None:
+            raise NotFound(
+                error_code='not_found',
+                error_message=f'Storage {storage_id} not found',
+            )
         return storage
 
 
@@ -46,17 +52,25 @@ async def update_storage_service(storage_id: uuid, update_data: StorageUpdate) -
         if storage is None:
             raise NotFound(error_code='not_found', error_message=f'Storage {storage_id} not found')
         if update_data.user_id != storage.user_id:
-            raise NotAllowed(
+            raise Forbidden(
                 error_code='not_allowed',
                 error_message=f'Storage {storage_id} is not allowed for user {update_data.user_id}',
             )
 
-        return await update_storage(session, storage_id, update_data.model_dump())
+        update_data_dict = update_data.model_dump(exclude_unset=True, exclude={'key'})
+        return await update_storage(session, storage_id, update_data_dict)
 
 
-async def delete_storage_service(storage_id: uuid) -> int:
-    # TO_DO: Сделать проверку, что удаляет либо owner, либо по правильному ключу
+async def delete_storage_service(storage_id: uuid, user_id: Optional[uuid] = None) -> int:
     async with AsyncSession() as session:
+        storage = await get_storage_by_id(session=session, storage_id=storage_id)
+        if storage is None:
+            return 0
+        if storage.user_id != user_id:
+            raise Forbidden(
+                error_code='not_allowed',
+                error_message=f'Storage {storage_id} is not allowed for user {user_id}',
+            )
         result = await delete_storage(session=session, storage_id=storage_id)
         return result
 

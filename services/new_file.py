@@ -6,25 +6,32 @@ from uuid import UUID
 from io import BytesIO
 from fastapi import UploadFile
 
-from db.models import Storage, StorageStatistic
+from common.exceptions import BadRequest
+from db.models import Storage
 from repositories.storages import get_storage_for_new_file_by_user
 from db.connector import AsyncSession
 
 
-async def get_full_path_for_new_file(
+async def get_storage_and_full_path_for_new_file(
     user_id: UUID,
     file: UploadFile,
-) -> Path:
+) -> tuple[Path, Storage]:
     """
-    Возвращает уникальный полный путь для сохранения нового файла.
+    Возвращает уникальный полный путь для сохранения нового файла
+    и соответствующее хранилище.
     Формат: storage.path / YYYY / MM / filename.ext
     Если файл с таким именем уже существует — добавляет _1, _2 и т.д.
     """
     async with AsyncSession() as session:
-        storage: Storage | None = await get_storage_for_new_file_by_user(session=session, user_id=user_id)
+        storage: Storage | None = await get_storage_for_new_file_by_user(
+            session=session, user_id=user_id
+        )
 
     if not storage:
-        raise ValueError("No available storage with can_add=True for this user")
+        raise BadRequest(
+            error_code='no_storage_for_upload',
+            error_message='No available storage with can_add=True for this user',
+        )
 
     # Базовый путь из хранилища
     base_path = Path(storage.path)
@@ -53,7 +60,20 @@ async def get_full_path_for_new_file(
     # Важно: создаём директории, если их нет
     candidate_path.parent.mkdir(parents=True, exist_ok=True)
 
-    return candidate_path
+    return candidate_path, storage
+
+
+async def get_full_path_for_new_file(
+    user_id: UUID,
+    file: UploadFile,
+) -> Path:
+    """
+    Возвращает уникальный полный путь для сохранения нового файла.
+    Формат: storage.path / YYYY / MM / filename.ext
+    Если файл с таким именем уже существует — добавляет _1, _2 и т.д.
+    """
+    path, _ = await get_storage_and_full_path_for_new_file(user_id=user_id, file=file)
+    return path
 
 
 async def save_uploaded_file(
@@ -70,7 +90,9 @@ async def save_uploaded_file(
     - size: размер в байтах
     """
     # Получаем уникальный путь для сохранения
-    save_path: Path = await get_full_path_for_new_file(user_id=user_id, file=file)
+    save_path, storage = await get_storage_and_full_path_for_new_file(
+        user_id=user_id, file=file
+    )
 
     # Сохраняем файл потоково (эффективно для больших файлов)
     try:
@@ -82,20 +104,6 @@ async def save_uploaded_file(
 
     # Получаем размер сохранённого файла
     file_size = save_path.stat().st_size
-
-    # Обновляем статистику хранилища
-    async with AsyncSession() as session:
-        async with session.begin():
-            storage = await get_storage_for_new_file_by_user(session=session, user_id=user_id)
-            if not storage or not storage.statistic:
-                # Можно выбросить исключение, если критична целостность
-                raise RuntimeError("Storage or statistic not found")
-
-            statistic: StorageStatistic = storage.statistic
-            statistic.total_files += 1
-            statistic.used_space += file_size
-
-        await session.commit()
 
     # Формируем относительный путь (для будущей записи в БД и отдачи клиенту)
     base_storage_path = Path(storage.path)
@@ -130,31 +138,16 @@ async def save_uploaded_file_raw(
         file=fake_file_obj,
     )
 
-    # Получаем путь
-    save_path: Path = await get_full_path_for_new_file(user_id=user_id, file=fake_upload)
+    # Получаем путь и хранилище
+    save_path, storage = await get_storage_and_full_path_for_new_file(
+        user_id=user_id, file=fake_upload
+    )
 
     # Сохраняем файл
     save_path.parent.mkdir(parents=True, exist_ok=True)
     save_path.write_bytes(file_content)
 
     file_size = len(file_content)
-
-    # Обновляем статистику — правильный способ
-    async with AsyncSession() as session:
-        storage = await get_storage_for_new_file_by_user(session=session, user_id=user_id)
-        if not storage:
-            raise RuntimeError("No available storage for upload")
-        if storage.statistic:
-            # raise RuntimeError("Storage statistic not found")
-            storage.statistic.total_files += 1
-            storage.statistic.used_space += file_size
-
-        # Явно коммитим
-        await session.commit()
-
-        # Получаем storage_id после коммита (на всякий случай)
-        # await session.refresh(storage)  # опционально, если нужно актуальное состояние
-        storage_id = storage.id
 
     # Относительный путь
     relative_path = save_path.relative_to(Path(storage.path))
@@ -164,7 +157,7 @@ async def save_uploaded_file_raw(
         "relative_path": str(relative_path),
         "filename": save_path.name,
         "size": file_size,
-        "storage_id": storage_id,
+        "storage_id": storage.id,
         "uploaded_at": datetime.now(),
         "content_type": content_type,
     }

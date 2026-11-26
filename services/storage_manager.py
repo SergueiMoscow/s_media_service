@@ -3,6 +3,7 @@ from datetime import datetime
 from enum import Enum
 from typing import List, Tuple
 
+from common.paths import safe_storage_path
 from db.models import Storage
 from schemas.storage import Count, FileGroup, Folder, StorageFile, StorageFolder
 from services.catalog import get_files_data_from_catalog_by_names_list
@@ -212,7 +213,7 @@ class StorageManager:
         self.storage_path = storage_path.lstrip('/')  # Путь внутри хранилища, без / в начале
 
         self.folder = FolderManager(
-            storage_path=os.path.join(storage.path, self.storage_path),
+            storage_path=safe_storage_path(storage.path, storage_path),
             order_by=self.order_by,
             page_number=page_number,
             page_size=page_size,

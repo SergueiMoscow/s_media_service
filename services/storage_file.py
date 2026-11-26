@@ -1,4 +1,3 @@
-import os
 import uuid
 from io import BytesIO
 from os.path import splitext
@@ -7,6 +6,7 @@ import cv2
 from PIL import Image, ExifTags
 from starlette.responses import FileResponse, StreamingResponse
 
+from common.paths import safe_storage_path
 from schemas.storage import FileGroup
 from services.CacheManager import CacheManager
 from services.range_requests import range_requests_response
@@ -134,8 +134,7 @@ async def get_storage_file_service(
     preview: bool = True,
 ) -> StreamingResponse:
     storage = await get_storage_by_id_service(storage_id=storage_id)
-    folder = folder.lstrip('/')
-    full_path = os.path.join(storage.path, folder, filename)
+    full_path = safe_storage_path(storage.path, folder, filename)
     cache_manager = CacheManager(full_path)
     result = ResponseFile(filename=full_path, cache_manager=cache_manager, width=width)
     if preview:

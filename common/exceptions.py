@@ -65,6 +65,10 @@ class NotAllowed(BaseApiException):
     status_code = status.HTTP_401_UNAUTHORIZED
 
 
+class Forbidden(BaseApiException):
+    status_code = status.HTTP_403_FORBIDDEN
+
+
 async def handle_exception_response(
     request: Request, exc: BaseApiException  # pylint: disable=unused-argument
 ) -> JSONResponse:  # pylint: disable=unused-argument
