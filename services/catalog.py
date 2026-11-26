@@ -9,14 +9,14 @@
     берётся storage с самым длинным путём
 """
 import datetime
-import os
 import uuid
 from collections import defaultdict
 from typing import List, Tuple
 
 from starlette.responses import FileResponse, StreamingResponse
 
-from common.exceptions import BadRequest, NotFound
+from common.exceptions import BadRequest, Forbidden, NotFound
+from common.paths import safe_storage_path
 from common.settings import settings
 from db import models
 from db.connector import AsyncSession
@@ -39,7 +39,7 @@ from repositories.catalog import (
     patch_file,
     toggle_emoji, get_total_count_by_filter,
 )
-from repositories.storages import find_storage_by_path, get_storage_by_id
+from repositories.storages import find_storage_by_path, find_storages_by_path, get_storage_by_id
 from schemas.catalog import (
     CatalogContentRequest,
     CatalogFileRequest,
@@ -77,6 +77,11 @@ class CatalogFileBase:
         async with AsyncSession() as session:
             if self.data.id:
                 self.file = await get_file_by_id(session, self.data.id)
+                if self.file is None:
+                    raise NotFound(
+                        error_code='not_found',
+                        error_message=f'File {self.data.id} not found',
+                    )
                 self.filename = self.file.name
             elif (
                 self.data.filename
@@ -85,8 +90,7 @@ class CatalogFileBase:
             ):
                 # folder_path может быть '' если file в корне хранилища
                 await self._get_storage()
-                # TO_DO: Убрать начальные слеши '/' из folder_path
-                full_path = os.path.join(
+                full_path = safe_storage_path(
                     self.storage.path, self.data.folder_path, self.data.filename
                 )
                 self.filename = full_path
@@ -104,6 +108,11 @@ class CatalogFileBase:
         if isinstance(self.data.storage_id, uuid.UUID):
             async with AsyncSession() as session:
                 self.storage = await get_storage_by_id(session, self.data.storage_id)
+                if self.storage is None:
+                    raise NotFound(
+                        error_code='not_found',
+                        error_message=f'CatalogFileBase: storage {self.data.storage_id} not found',
+                    )
                 return self.storage
         async with AsyncSession() as session:
             self.storage = await find_storage_by_path(session, self.file.name)
@@ -117,25 +126,42 @@ class CatalogFileBase:
 
     async def _user_has_permission(self):
         """
-        Менять note, is_public, tags и status может только хозяин хранилища
+        Менять note, is_public, tags, add_tags, remove_tag и status может только
+        хозяин хранилища. emoji на существующий файл доступны всем.
         """
-        if (
-            self.data.note
-            or self.data.tags
+        if self.file is None:
+            # Файла нет в БД: создавать запись может только владелец хранилища.
+            async with AsyncSession() as session:
+                storage = await get_storage_by_id(session, self.data.storage_id)
+            return storage is not None and storage.user_id == self.data.user_id
+
+        has_sensitive_fields = (
+            self.data.note is not None
+            or self.data.tags is not None
+            or self.data.add_tags is not None
+            or self.data.remove_tag is not None
             or self.data.is_public is not None
             or self.data.status is not None
-        ):
-            self.storage = await self._get_storage()
-            return self.data.user_id == self.storage.user_id
-        return True
+        )
+        if not has_sensitive_fields:
+            return True
+
+        # Файл уже есть: владелец определяется по file.name, storage_id не участвует.
+        async with AsyncSession() as session:
+            storages = await find_storages_by_path(session, self.file.name)
+        return any(storage.user_id == self.data.user_id for storage in storages)
 
 
 class CatalogFileChange(CatalogFileBase):
     async def change_data(self) -> CatalogFileResponseResult:
-        if await self._user_has_permission():
-            await self._change_file()
-            await self._change_tags()
-            await self._change_emoji()
+        if not await self._user_has_permission():
+            raise Forbidden(
+                error_code='not_allowed',
+                error_message='File is not allowed for this user',
+            )
+        await self._change_file()
+        await self._change_tags()
+        await self._change_emoji()
         return self.result
 
     async def _change_file(self):
@@ -146,7 +172,11 @@ class CatalogFileChange(CatalogFileBase):
         async with AsyncSession() as session:
             if self.file is None:
                 self.file = await create_file(
-                    session, self.filename, self.data.note, self.data.is_public
+                    session,
+                    self.filename,
+                    self.data.note,
+                    self.data.is_public,
+                    status=self.data.status.value if self.data.status is not None else None,
                 )
             else:
                 self.file = await patch_file(
@@ -166,6 +196,24 @@ class CatalogFileChange(CatalogFileBase):
         )
 
     async def _change_tags(self):
+        if self.data.add_tags is not None:
+            async with AsyncSession() as session:
+                existing_tags = await get_file_tags(session, self.file.id)
+            for tag in self.data.add_tags:
+                if tag in existing_tags:
+                    continue
+                async with AsyncSession() as session:
+                    create_tag_params = CreateTagParams(
+                        file_id=self.file.id,
+                        tag_name=tag,
+                        user_id=self.data.user_id,
+                        ip=self.data.ip,
+                    )
+                    await create_tag(session, create_tag_params)
+                    await session.commit()
+                existing_tags.append(tag)
+                self.result.tags.append(tag)
+
         if self.data.tags:
             for tag in self.data.tags:
                 async with AsyncSession() as session:
@@ -225,6 +273,11 @@ class CatalogFileRead(CatalogFileBase):
 
 
 async def file_add_data_service(data: CatalogFileRequest) -> CatalogFileResponseResult:
+    if data.tags is not None and data.add_tags is not None:
+        raise BadRequest(
+            error_code='tags_conflict',
+            error_message='tags and add_tags cannot be used together',
+        )
     catalog_file_change = await CatalogFileChange.create(data)
     return await catalog_file_change.change_data()
 

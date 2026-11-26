@@ -4,6 +4,7 @@ import uuid
 
 from PIL import Image
 
+from common.paths import safe_storage_path
 from common.settings import CACHE_COLLAGE_FILE
 from db.connector import AsyncSession
 from repositories.storages import get_list_storages
@@ -41,10 +42,7 @@ async def get_storage_collage_service(
     force: bool = False,
 ):
     storage = await get_storage_by_id_service(storage_id=storage_id)
-    folder = folder.lstrip('/')
-    if storage is None:
-        raise ValueError(f'Storage does not exist: {storage_id}')
-    full_path_folder = os.path.join(storage.path, folder)
+    full_path_folder = safe_storage_path(storage.path, folder)
     if not os.path.exists(full_path_folder):
         return CollageMaker.generate_image_with_text('Wrong folder')
     # Проверка есть ли картинка в кэше

@@ -38,6 +38,7 @@ class CatalogFileRequest(BaseModel):
     note: str | None = None
     is_public: bool | None = None  # None - не меняется.
     tags: List[str] | None = None
+    add_tags: List[str] | None = None  # Только добавление: существующие теги не удаляются.
     emoji: str | None = None
     remove_tag: str | None = None
     status: FileStatus | None = None  # None - не меняется. active/inactive.

@@ -25,7 +25,11 @@ async def get_file_by_id(session: AsyncSession, file_id: uuid.UUID) -> File:
 
 
 async def create_file(
-    session: AsyncSession, filename: str, note: str | None = None, is_public: bool | None = None
+    session: AsyncSession,
+    filename: str,
+    note: str | None = None,
+    is_public: bool | None = None,
+    status: str | None = None,
 ) -> File:
 
     file_info = os.stat(filename)
@@ -37,6 +41,8 @@ async def create_file(
         is_public=is_public,
         size=file_info.st_size,
     )
+    if status is not None:
+        file.status = status
     session.add(file)
     await session.flush()
     return file

@@ -74,7 +74,9 @@ async def test_update_storage(created_storage):
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('apply_migrations')
 async def test_delete_storage(created_storage):
-    result = await delete_storage_service(storage_id=created_storage.id)
+    result = await delete_storage_service(
+        storage_id=created_storage.id, user_id=created_storage.user_id
+    )
     assert result == 1
 
 

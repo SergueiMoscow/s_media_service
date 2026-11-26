@@ -1,9 +1,13 @@
+import hmac
 import os
 from urllib.parse import urlparse
 from uuid import UUID
 from fastapi import Request
 
 from fastapi import Header, HTTPException
+
+from common.exceptions import Forbidden
+from common.settings import settings
 
 
 def get_db_file_path(dsn):
@@ -20,6 +24,18 @@ async def get_header_user_id(x_user_id: str = Header(None)):
     except ValueError as e:
         # The header is not a valid UUID
         raise HTTPException(status_code=400, detail=f'Invalid X-USER-ID header, {e}') from e
+
+
+async def verify_api_key(x_api_key: str | None = Header(default=None, alias='X-API-Key')):
+    """
+    Проверка ключа сервиса для всех роутов (зависимость уровня приложения).
+    Пустой API_KEY в настройках отключает проверку (нужно на время выкладки).
+    """
+    if not settings.API_KEY:
+        return None
+    if x_api_key is None or not hmac.compare_digest(x_api_key, settings.API_KEY):
+        raise Forbidden(error_code='invalid_key', error_message='Неверный ключ сервиса')
+    return None
 
 
 def get_client_ip(request: Request) -> str:

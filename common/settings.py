@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     DB_TEST_DSN: str = ''
     DATABASE_SCHEMA: str = 'public'
     KEY: str = ''
+    API_KEY: str = ''
     SWAGGER_URL: str | None = None
     REDOC_URL: str | None = None
     PER_PAGE: int = 10

@@ -100,27 +100,29 @@ def test_patch_storage_wrong_user(client, created_storage):
     }
 
     response = client.patch(f"/storages/{storage_id}", json=update_data)
-    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.json()['error']['error_code'] == 'not_allowed'
     assert 'not allowed for user' in response.text.lower()
 
 
 @pytest.mark.usefixtures('apply_migrations')
 def test_delete_storage(client, created_storage):
-    response = client.delete(f'/storages/{created_storage.id}')
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    response = client.delete(f'/storages/{created_storage.id}', headers=headers)
     assert response.status_code == status.HTTP_200_OK
     assert response.json()['deleted'] == 1
 
 
 @pytest.mark.usefixtures('apply_migrations', 'created_storage')
-def test_get_list_storages_ok(client):
-    response = client.get('/storages/')
+def test_get_list_storages_ok(client, created_storage):
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    response = client.get('/storages/', headers=headers)
     assert response.status_code == status.HTTP_200_OK
     assert response.json()['results'][0]['created_by'] is not None
 
 
 @pytest.mark.usefixtures('apply_migrations', 'created_storage')
-async def test_get_list_storages_with_wrong_storage_path(client, faker):
+async def test_get_list_storages_with_wrong_storage_path(client, faker, created_storage):
     async with AsyncSession() as session:
         new_storage = Storage(
             id=uuid.uuid4(),
@@ -132,14 +134,16 @@ async def test_get_list_storages_with_wrong_storage_path(client, faker):
         )
         await create_storage(session=session, new_storage=new_storage)
         await session.commit()
-    response = client.get('/storages/')
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    response = client.get('/storages/', headers=headers)
     assert response.status_code == status.HTTP_200_OK
-    assert len(response.json()['results']) == 2
+    assert len(response.json()['results']) == 1
 
 
 @pytest.mark.usefixtures('apply_migrations')
 def test_get_list_storages_by_user(client, created_storage):
-    response = client.get(f'/storages/?user_id={created_storage.user_id}')
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    response = client.get('/storages/', headers=headers)
     assert response.status_code == status.HTTP_200_OK
     assert response.json()['results'][0]['user_id'] == str(created_storage.user_id)
 

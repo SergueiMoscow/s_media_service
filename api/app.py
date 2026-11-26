@@ -1,7 +1,7 @@
 """Main app"""
 import logging
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.cors import CORSMiddleware
 
@@ -12,12 +12,20 @@ from common.exceptions import (
     handle_validation_error_handler,
 )
 from common.settings import settings
+from common.utils import verify_api_key
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.WARNING)
 logging.getLogger('sqlalchemy.engine').setLevel(logging.WARNING)
 
-app = FastAPI(docs_url=settings.SWAGGER_URL, redoc_url=settings.REDOC_URL)
+app = FastAPI(
+    docs_url=settings.SWAGGER_URL,
+    redoc_url=settings.REDOC_URL,
+    dependencies=[Depends(verify_api_key)],
+)
+
+if not settings.API_KEY:
+    logger.warning('API_KEY is empty: X-API-Key check is disabled')
 
 
 origins = ['*']
