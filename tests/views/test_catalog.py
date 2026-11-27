@@ -82,19 +82,25 @@ def test_add_multiple_tags_and_delete_tag(client, created_storage, faker):
         tags=[f'test_{counter}' for counter in range(faker.random_int(min=2, max=10))],
     )
 
-    json = data.model_dump(mode='json')
     headers = {'X-USER-ID': str(created_storage.user_id)}
-    response = client.post('/catalog', json=json, headers=headers)
+    response = client.post('/catalog', json=data.model_dump(mode='json'), headers=headers)
     response_result = response.json()['result']
     for _, tag_name in enumerate(data.tags):
         assert tag_name in response_result['tags']
 
     tag_to_remove = data.tags[faker.random_int(min=0, max=len(data.tags) - 1)]
-    data.tags = []
-    data.remove_tag = tag_to_remove
-    response = client.post('/catalog', json=json, headers=headers)
+    # remove_tag применяется сам по себе (без tags)
+    update = CatalogFileRequest(
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+        remove_tag=tag_to_remove,
+    )
+    response = client.post('/catalog', json=update.model_dump(mode='json'), headers=headers)
     response_result = response.json()['result']
     assert tag_to_remove not in response_result['tags']
+    assert set(response_result['tags']) == set(data.tags) - {tag_to_remove}
 
 
 @pytest.mark.parametrize(

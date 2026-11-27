@@ -61,6 +61,7 @@ class FileGroup(Enum):
 
     @classmethod
     def get_group(cls, extension):
+        extension = extension.lower()
         for group in cls:
             if group.match_extension(extension):
                 return group

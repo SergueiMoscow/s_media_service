@@ -173,7 +173,7 @@ class FolderManager:
 
     async def get_file_info(self, full_path: str) -> dict:
         # try:
-        type_ = os.path.splitext(full_path)[1][1:]  # get file extension
+        type_ = os.path.splitext(full_path)[1][1:].lower()  # get file extension
         created = datetime.fromtimestamp(os.path.getctime(full_path))
         updated = datetime.fromtimestamp(os.path.getmtime(full_path))
         size = os.path.getsize(full_path)

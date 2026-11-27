@@ -1,14 +1,23 @@
 import os
 import random
 import uuid
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 
 from common.settings import settings
+from db import models
+from db.connector import Session
 from schemas.catalog import CatalogFileRequest, CatalogContentRequest
-from services.catalog import file_add_data_service, get_file_data_from_catalog_by_fullname, ListCatalogFileResponse, \
-    get_catalog_file_service
+from schemas.storage import StorageFile
+from services.catalog import (
+    file_add_data_service,
+    get_file_data_from_catalog_by_fullname,
+    ListCatalogFileResponse,
+    get_catalog_file_service,
+    get_files_data_from_catalog_by_names_list,
+)
 
 
 @pytest.mark.usefixtures('apply_migrations')
@@ -122,3 +131,111 @@ async def test_get_catalog_file_service(faker, storage, create_file_with_tags_an
     search_file_id = random.choice(created_objects)['file'].id
     result = get_catalog_file_service(file_id=search_file_id, width=settings.PREVIEW_WIDTH)
     assert result is not None
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_tags_empty_removes_all_and_status_unchanged(created_storage):
+    create = CatalogFileRequest(
+        user_id=created_storage.user_id,
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+        tags=['a', 'b'],
+    )
+    result = await file_add_data_service(create)
+    assert set(result.tags) == {'a', 'b'}
+    assert result.status == 'active'
+
+    update = CatalogFileRequest(
+        user_id=created_storage.user_id, ip='127.0.0.1', id=result.id, tags=[]
+    )
+    result = await file_add_data_service(update)
+    assert result.tags == []
+    assert result.status == 'active'
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_remove_tag_without_tags(created_storage):
+    create = CatalogFileRequest(
+        user_id=created_storage.user_id,
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+        tags=['a', 'b'],
+    )
+    result = await file_add_data_service(create)
+    assert set(result.tags) == {'a', 'b'}
+
+    update = CatalogFileRequest(
+        user_id=created_storage.user_id, ip='127.0.0.1', id=result.id, remove_tag='a'
+    )
+    result = await file_add_data_service(update)
+    assert result.tags == ['b']
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_tags_with_remove_tag(created_storage):
+    create = CatalogFileRequest(
+        user_id=created_storage.user_id,
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+        tags=['a', 'b'],
+    )
+    result = await file_add_data_service(create)
+    assert set(result.tags) == {'a', 'b'}
+
+    update = CatalogFileRequest(
+        user_id=created_storage.user_id,
+        ip='127.0.0.1',
+        id=result.id,
+        tags=['a'],
+        remove_tag='a',
+    )
+    result = await file_add_data_service(update)
+    assert result.tags == []
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_get_files_data_from_catalog_by_names_list_emoji():
+    now = datetime.now()
+    f1 = models.File(
+        size=1, name='/tmp/emoji/f1.jpg', type='jpg', note=None,
+        is_public=True, status='active', created=now,
+    )
+    f2 = models.File(
+        size=1, name='/tmp/emoji/f2.jpg', type='jpg', note=None,
+        is_public=True, status='active', created=now,
+    )
+    with Session() as session:
+        session.add_all([f1, f2])
+        session.commit()
+        session.add_all(
+            [
+                models.Emoji(file_id=f1.id, name='heart', created_by=uuid.uuid4(), ip='1.1.1.1'),
+                models.Emoji(file_id=f1.id, name='heart', created_by=uuid.uuid4(), ip='1.1.1.2'),
+                models.Emoji(file_id=f2.id, name='fire', created_by=uuid.uuid4(), ip='1.1.1.3'),
+            ]
+        )
+        session.commit()
+
+    sf1 = StorageFile(
+        name='f1.jpg', type='jpg', full_path='/tmp/emoji/f1.jpg',
+        size=1, created=now, updated=now,
+    )
+    sf2 = StorageFile(
+        name='f2.jpg', type='jpg', full_path='/tmp/emoji/f2.jpg',
+        size=1, created=now, updated=now,
+    )
+
+    result = await get_files_data_from_catalog_by_names_list([sf1, sf2])
+    by_path = {f.full_path: f for f in result}
+    assert [(e.name.value, e.quantity) for e in by_path['/tmp/emoji/f1.jpg'].emoji] == [
+        ('heart', 2)
+    ]
+    assert [(e.name.value, e.quantity) for e in by_path['/tmp/emoji/f2.jpg'].emoji] == [
+        ('fire', 1)
+    ]

@@ -23,12 +23,12 @@ GUID = Uuid
 
 
 class StringSize(Enum):
-    LENGTH_FILE_NAME: int = 255
+    LENGTH_FILE_NAME: int = 1024
     LENGTH_FILE_TYPE: int = 4
     LENGTH_FILE_DESCRIPTION: int = 255
     LENGTH_TAG: int = 30
     LENGTH_255: int = 255
-    LENGTH_IP: int = 15
+    LENGTH_IP: int = 45
     LENGTH_STATUS: int = 16
 
 
@@ -60,7 +60,7 @@ class StorageStatistic(Base):
     path = Column(String(StringSize.LENGTH_255), nullable=False)
     files_count = Column(Integer(), nullable=False)
     folders_count = Column(Integer(), nullable=False)
-    size = Column(Integer(), nullable=False)
+    size = Column(BigInteger(), nullable=False)
     created_at = Column(DateTime, server_default=text('NOW()'), comment='Record creation time')
 
     Index('idx_storage_statistic_path_created_at', path, created_at.desc())
@@ -70,7 +70,7 @@ class File(Base):
     __tablename__ = 'files'
 
     id = Column(GUID, nullable=False, default=uuid.uuid4, unique=True, primary_key=True)
-    size = Column(Integer)
+    size = Column(BigInteger)
     name = Column(String(StringSize.LENGTH_FILE_NAME))
     type = Column(String(StringSize.LENGTH_FILE_TYPE))
     note = Column(String(StringSize.LENGTH_FILE_DESCRIPTION), nullable=True, default=None)

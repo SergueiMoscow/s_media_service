@@ -23,7 +23,7 @@ class ResponseFile:
         self.filename = filename
         if cache_manager is None:
             self.cache_manager = CacheManager(self.filename)
-        self.extension = splitext(filename)[1].lstrip('.')
+        self.extension = splitext(filename)[1].lstrip('.').lower()
         self.group = FileGroup.get_group(self.extension)
         self.width = width
         self.cache_manager = cache_manager
