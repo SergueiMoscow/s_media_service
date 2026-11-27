@@ -1,6 +1,7 @@
 import datetime
 import os
 import uuid
+from collections import defaultdict
 from typing import List
 
 from sqlalchemy import and_, func, or_, select
@@ -35,7 +36,7 @@ async def create_file(
     file_info = os.stat(filename)
     file = File(
         name=filename,
-        type=filename.rsplit('.', 1)[1],
+        type=filename.rsplit('.', 1)[1].lower(),
         created=datetime.datetime.fromtimestamp(os.path.getctime(filename)),
         note=note,
         is_public=is_public,
@@ -118,7 +119,6 @@ async def delete_tag_by_file_id_and_tag_name(
     )
     if tag := tag.scalars().first():
         await session.delete(tag)
-        await session.commit()
 
 
 async def toggle_emoji(session, file_id, emoji_name, ip, user_id) -> str:
@@ -230,15 +230,25 @@ async def get_tags_by_file_names(session: AsyncSession, file_names: List[str]) -
 
 async def get_emoji_counts_by_file_ids(
     session: AsyncSession, file_ids: List[str]
-) -> List[EmojiCount]:
+) -> dict:
+    """
+    Возвращает словарь {file_id: list[EmojiCount]} счётчиков эмодзи по файлам.
+    Группировка по (file_id, name), чтобы счётчики не суммировались по всем файлам.
+    """
     stmt = (
-        select(EmojiModel.name, func.count(EmojiModel.name).label('quantity'))
+        select(
+            EmojiModel.file_id,
+            EmojiModel.name,
+            func.count(EmojiModel.name).label('quantity'),
+        )
         .filter(EmojiModel.file_id.in_(file_ids))
-        .group_by(EmojiModel.name)
+        .group_by(EmojiModel.file_id, EmojiModel.name)
     )
     result = await session.execute(stmt)
-    emoji_counts = result.fetchall()
-    return [EmojiCount(name=emoji_name, quantity=count) for emoji_name, count in emoji_counts]
+    emoji_by_file = defaultdict(list)
+    for file_id, emoji_name, quantity in result:
+        emoji_by_file[file_id].append(EmojiCount(name=emoji_name, quantity=quantity))
+    return emoji_by_file
 
 
 async def get_emoji_counts_by_file_names(
@@ -254,6 +264,50 @@ async def get_emoji_counts_by_file_names(
     return [EmojiCount(name=emoji_name, quantity=count) for emoji_name, count in emoji_counts]
 
 
+def _storage_path_prefix(path: str) -> str:
+    """Префикс пути хранилища с гарантированным завершающим '/'."""
+    return path if path.endswith('/') else path + '/'
+
+
+def _apply_catalog_filters(query, storage, params: CatalogContentRequest):
+    """Применяет общие условия фильтра каталога к запросу (без пагинации/сортировки)."""
+    # Скрываем убранные из каталога файлы
+    query = query.where(File.status == FileStatus.ACTIVE.value)
+
+    # Фильтр по хранилищу: префикс с завершающим '/', спецсимволы экранированы
+    query = query.where(
+        File.name.startswith(_storage_path_prefix(storage.path), autoescape=True)
+    )
+
+    # Фильтры по датам, если они есть
+    if params.date_from is not None:
+        query = query.where(File.created_at >= params.date_from)
+    if params.date_to is not None:
+        query = query.where(File.created_at <= params.date_to)
+
+    # Фильтр по поиску в заметках
+    if params.search:
+        query = query.where(File.note.ilike(f"%{params.search}%"))
+
+    # Фильтр по тегам: файлы со всеми перечисленными тегами (уникальные)
+    if params.tags:
+        unique_tags = set(params.tags)
+        files_with_all_tags = (
+            select(Tag.file_id)
+            .where(Tag.name.in_(unique_tags))
+            .group_by(Tag.file_id)
+            .having(func.count(Tag.name.distinct()) == len(unique_tags))
+            .subquery()
+        )
+        query = query.where(File.id.in_(select(files_with_all_tags.c.file_id)))
+
+    # Фильтр по публичности файла
+    if params.public is not None:
+        query = query.where(File.is_public == params.public)
+
+    return query
+
+
 async def get_files_by_filter(
     session: AsyncSession, storage_id: uuid.UUID, params: CatalogContentRequest
 ) -> List[File]:
@@ -265,40 +319,7 @@ async def get_files_by_filter(
     if storage is None:
         return []  # или выбросьте исключение, если хранилище должно быть гарантированно найдено
 
-    query = select(File)
-
-    # Скрываем убранные из каталога файлы
-    query = query.filter(File.status == FileStatus.ACTIVE.value)
-
-    # Фильтр по хранилищу
-    query = query.filter(File.name.like(f"{storage.path}%"))
-
-    # Фильтры по датам, если они есть
-    if params.date_from is not None:
-        query = query.filter(File.created_at >= params.date_from)
-    if params.date_to is not None:
-        query = query.filter(File.created_at <= params.date_to)
-
-    # Фильтр по поиску в заметках
-    if params.search:
-        query = query.filter(File.note.ilike(f"%{params.search}%"))
-
-    # Фильтр по тегам
-    if params.tags:
-        # Создание подзапроса для тегов
-        tags_count = len(params.tags)
-        files_with_all_tags = (
-            select(Tag.file_id)
-            .where(Tag.name.in_(params.tags))
-            .group_by(Tag.file_id)
-            .having(func.count(Tag.file_id) == tags_count)
-            .subquery()
-        )
-        query = query.filter(File.id.in_(select(files_with_all_tags.c.file_id)))
-
-    # Фильтр по публичности файла
-    if params.public is not None:
-        query = query.filter(File.is_public == params.public)
+    query = _apply_catalog_filters(select(File), storage, params)
 
     # Сортировка
     if params.sort_direction == 'desc':
@@ -328,34 +349,7 @@ async def get_total_count_by_filter(
     if storage is None:
         return 0  # или выбросьте исключение, если хранилище должно быть гарантированно найдено
 
-    query = select(func.count(File.id))
-
-    # Скрываем убранные из каталога файлы
-    query = query.filter(File.status == FileStatus.ACTIVE.value)
-
-    # Фильтр по хранилищу
-    query = query.filter(File.name.like(f"{storage.path}%"))
-
-    # Фильтры по датам, если они есть
-    if params.date_from is not None:
-        query = query.filter(File.created_at >= params.date_from)
-    if params.date_to is not None:
-        query = query.filter(File.created_at <= params.date_to)
-
-    # Фильтр по поиску в заметках
-    if params.search:
-        query = query.filter(File.note.ilike(f"%{params.search}%"))
-
-    # Фильтр по тегам
-    if params.tags:
-        query = query.join(Tag, File.id == Tag.file_id)
-        # Ищем файлы со всеми указанными тегами
-        for tag in params.tags:
-            query = query.filter(Tag.name == tag)
-
-    # Фильтр по публичности файла
-    if params.public is not None:
-        query = query.filter(File.is_public == params.public)
+    query = _apply_catalog_filters(select(func.count(File.id)), storage, params)
 
     result = await session.execute(query)
     return result.scalar()

@@ -196,29 +196,20 @@ class CatalogFileChange(CatalogFileBase):
         )
 
     async def _change_tags(self):
-        if self.data.add_tags is not None:
-            async with AsyncSession() as session:
-                existing_tags = await get_file_tags(session, self.file.id)
-            for tag in self.data.add_tags:
-                if tag in existing_tags:
-                    continue
-                async with AsyncSession() as session:
-                    create_tag_params = CreateTagParams(
-                        file_id=self.file.id,
-                        tag_name=tag,
-                        user_id=self.data.user_id,
-                        ip=self.data.ip,
-                    )
-                    await create_tag(session, create_tag_params)
-                    await session.commit()
-                existing_tags.append(tag)
-                self.result.tags.append(tag)
+        """
+        Применяет операции с тегами и кладёт в self.result.tags итоговый список.
 
-        if self.data.tags:
-            for tag in self.data.tags:
-                async with AsyncSession() as session:
-                    exists_tags = await get_file_tags(session, self.file.id)
-                    if tag not in exists_tags:
+        - tags is not None — полный список: недостающие добавляются, лишние удаляются.
+        - add_tags — только добавление (существующие не удаляются).
+        - remove_tag — удаление одного тега, применяется после tags/add_tags.
+        """
+        async with AsyncSession() as session:
+            existing_tags = list(await get_file_tags(session, self.file.id))
+
+            if self.data.tags is not None:
+                desired = self.data.tags
+                for tag in desired:
+                    if tag not in existing_tags:
                         create_tag_params = CreateTagParams(
                             file_id=self.file.id,
                             tag_name=tag,
@@ -226,28 +217,36 @@ class CatalogFileChange(CatalogFileBase):
                             ip=self.data.ip,
                         )
                         await create_tag(session, create_tag_params)
-                        await session.commit()
-                        self.result.tags.append(tag)
-
-            # Теперь обрабатываем те тэги, которые нужно удалить
-            # Случай, когда приходит list
-            for tag in exists_tags:
-                if tag not in self.data.tags:
-                    async with AsyncSession() as session:
+                        existing_tags.append(tag)
+                for tag in list(existing_tags):
+                    if tag not in desired:
                         await delete_tag_by_file_id_and_tag_name(
                             session, file_id=self.file.id, tag_name=tag
                         )
-                        await session.commit()
+                        existing_tags.remove(tag)
 
-            # Случай, если есть remove_tag
-            if self.data.remove_tag in exists_tags:
-                async with AsyncSession() as session:
+            if self.data.add_tags is not None:
+                for tag in self.data.add_tags:
+                    if tag not in existing_tags:
+                        create_tag_params = CreateTagParams(
+                            file_id=self.file.id,
+                            tag_name=tag,
+                            user_id=self.data.user_id,
+                            ip=self.data.ip,
+                        )
+                        await create_tag(session, create_tag_params)
+                        existing_tags.append(tag)
+
+            if self.data.remove_tag is not None:
+                if self.data.remove_tag in existing_tags:
                     await delete_tag_by_file_id_and_tag_name(
-                        session=session,
-                        file_id=self.file.id,
-                        tag_name=self.data.remove_tag,
+                        session, file_id=self.file.id, tag_name=self.data.remove_tag
                     )
-                    await session.commit()
+                    existing_tags.remove(self.data.remove_tag)
+
+            await session.commit()
+
+        self.result.tags = existing_tags
 
     async def _change_emoji(self):
         if self.data.emoji:
@@ -310,16 +309,14 @@ async def get_files_data_from_catalog_by_names_list(
         # Берем все перечисленные теги для файлов из file_catalog_data
         tags = await get_tags_by_file_ids(session, [file.id for file in model_files])
         # Берем все перечисленные эмодзи для файлов из file_catalog_data
-        emoji = await get_emoji_counts_by_file_ids(session, [file.id for file in model_files])
+        emoji_dict = await get_emoji_counts_by_file_ids(
+            session, [file.id for file in model_files]
+        )
 
     tags_dict = defaultdict(list)
-    emoji_dict = defaultdict(list)
 
     for tag in tags:
         tags_dict[tag.file_id].append(tag.name)
-
-    for e in emoji:
-        emoji_dict[e.file_id].append(e)
 
     # Перебираем список nested_files и дополняем его свойствами
     for nf in storage_files:

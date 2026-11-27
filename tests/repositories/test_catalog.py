@@ -1,17 +1,23 @@
+import os
 import random
 import re
+import uuid
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import delete, select
 
 from common.settings import settings
-from db.connector import AsyncSession
+from db import models
+from db.connector import AsyncSession, Session
 from db.models import File
 from repositories.catalog import (
     create_file,
     get_file_by_name,
     get_files_by_filter,
     get_items_for_main_page,
+    get_total_count_by_filter,
 )
 from schemas.catalog import CatalogContentRequest
 
@@ -131,3 +137,147 @@ async def test_get_items_for_main_page_filter_status(create_file_with_tags_and_e
     assert len(result) == 2
     for file in result:
         assert file.status == 'active'
+
+
+def _add_file_with_tags(name, tag_names):
+    file = File(
+        size=1, name=name, type='jpg', note=None,
+        is_public=True, status='active', created=datetime.now(),
+    )
+    with Session() as session:
+        session.add(file)
+        session.commit()
+    if tag_names:
+        with Session() as session:
+            session.add_all(
+                [
+                    models.Tag(file_id=file.id, name=t, ip='1.1.1.1', created_by=uuid.uuid4())
+                    for t in tag_names
+                ]
+            )
+            session.commit()
+    return file
+
+
+def _add_storage(path):
+    storage = models.Storage(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        name='test',
+        path=path,
+        can_add=False,
+        created_at=datetime.now(),
+        created_by=uuid.uuid4(),
+    )
+    with Session() as session:
+        session.add(storage)
+        session.commit()
+    return storage
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_filter_two_tags_count_matches_files(storage):
+    base = storage.path
+    f1 = _add_file_with_tags(os.path.join(base, 'f1.jpg'), ['a', 'b'])
+    _add_file_with_tags(os.path.join(base, 'f2.jpg'), ['a'])
+    _add_file_with_tags(os.path.join(base, 'f3.jpg'), ['b'])
+    f4 = _add_file_with_tags(os.path.join(base, 'f4.jpg'), ['a', 'b'])
+
+    request = CatalogContentRequest(tags=['a', 'b'])
+    with patch('repositories.catalog.get_storage_by_id') as mock:
+        mock.return_value = storage
+        async with AsyncSession() as session:
+            files = await get_files_by_filter(session, storage.id, request)
+            count = await get_total_count_by_filter(session, storage.id, request)
+
+    assert len(files) == 2
+    assert count == 2
+    assert {f.name for f in files} == {f1.name, f4.name}
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_filter_two_tags_with_duplicates(storage):
+    base = storage.path
+    f1 = _add_file_with_tags(os.path.join(base, 'f1.jpg'), ['a', 'b'])
+    _add_file_with_tags(os.path.join(base, 'f2.jpg'), ['a'])
+
+    request = CatalogContentRequest(tags=['a', 'a', 'b'])
+    with patch('repositories.catalog.get_storage_by_id') as mock:
+        mock.return_value = storage
+        async with AsyncSession() as session:
+            files = await get_files_by_filter(session, storage.id, request)
+            count = await get_total_count_by_filter(session, storage.id, request)
+
+    assert len(files) == 1
+    assert count == 1
+    assert files[0].name == f1.name
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_storage_path_filter_boundary():
+    _add_storage('/x/photos')
+    s_private = _add_storage('/x/photos_private')
+    _add_file_with_tags('/x/photos/1.jpg', None)
+    _add_file_with_tags('/x/photos_private/2.jpg', None)
+    _add_file_with_tags('/x/photos/3.jpg', None)
+
+    async with AsyncSession() as session:
+        files_private = await get_files_by_filter(
+            session, s_private.id, CatalogContentRequest()
+        )
+
+    assert {f.name for f in files_private} == {'/x/photos_private/2.jpg'}
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_storage_path_special_chars_not_template():
+    s_underscore = _add_storage('/x/my_photos')
+    s_percent = _add_storage('/x/pct%')
+    _add_file_with_tags('/x/my_photos/real.jpg', None)
+    _add_file_with_tags('/x/myXphotos/evil.jpg', None)
+    _add_file_with_tags('/x/pct%/real2.jpg', None)
+    _add_file_with_tags('/x/pctX/evil2.jpg', None)
+
+    async with AsyncSession() as session:
+        files_underscore = await get_files_by_filter(
+            session, s_underscore.id, CatalogContentRequest()
+        )
+        files_percent = await get_files_by_filter(
+            session, s_percent.id, CatalogContentRequest()
+        )
+
+    assert {f.name for f in files_underscore} == {'/x/my_photos/real.jpg'}
+    assert {f.name for f in files_percent} == {'/x/pct%/real2.jpg'}
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_large_size_and_ipv6_persist():
+    ipv6 = '2001:0db8:85a3:0000:0000:8a2e:0370:7334'
+    big = 3 * 1024**3
+    file = File(
+        size=big, name='/x/photos/big.jpg', type='jpg', note=None,
+        is_public=True, status='active', created=datetime.now(),
+    )
+    with Session() as session:
+        session.add(file)
+        session.commit()
+        file_id = file.id
+        session.add(
+            models.Tag(file_id=file_id, name='t', ip=ipv6, created_by=uuid.uuid4())
+        )
+        session.commit()
+
+    with Session() as session:
+        f = session.get(File, file_id)
+        tag = session.scalars(
+            select(models.Tag).where(models.Tag.file_id == file_id)
+        ).first()
+    assert f.size == big
+    assert tag.ip == ipv6
+
+    # Очищаем большие значения: teardown-миграция сужает колонки,
+    # и эти данные не влезут обратно в Integer/varchar(15).
+    with Session() as session:
+        session.execute(delete(models.Tag).where(models.Tag.file_id == file_id))
+        session.execute(delete(models.File).where(models.File.id == file_id))
+        session.commit()
