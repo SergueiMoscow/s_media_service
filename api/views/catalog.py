@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import List, Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from starlette import status
 from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 
@@ -22,6 +22,7 @@ from services.catalog import (
     file_add_data_service,
     get_catalog_file_service,
     get_catalog_original_file_service,
+    get_files_info_service,
     get_items_for_main_page_service,
     get_user_tags_service,
 )
@@ -86,3 +87,26 @@ async def catalog_content(
         pagination=pagination,
         status_code=status.HTTP_200_OK,
     )
+
+
+@router.get('/info')
+async def get_files_info(ids: str) -> ListCatalogFilesResponse:
+    if not ids or not ids.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='ids is required')
+
+    file_ids: List[uuid.UUID] = []
+    for raw_id in ids.split(','):
+        raw_id = raw_id.strip()
+        if not raw_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail='invalid ids: empty id'
+            )
+        try:
+            file_ids.append(uuid.UUID(raw_id))
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=f'invalid id: {raw_id}'
+            )
+
+    files = await get_files_info_service(file_ids)
+    return ListCatalogFilesResponse(files=files)

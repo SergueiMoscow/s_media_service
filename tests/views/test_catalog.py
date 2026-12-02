@@ -150,6 +150,55 @@ def test_get_file_original_forwards_range_header(client):
     assert mock.await_args.kwargs['range_header'] == 'bytes=0-99'
 
 
+@pytest.mark.usefixtures('apply_migrations')
+def test_get_files_info_returns_existing_with_metadata(client, create_file_with_tags_and_emoji):
+    created = [
+        create_file_with_tags_and_emoji(note='first note'),
+        create_file_with_tags_and_emoji(note='second note'),
+    ]
+
+    ids = ','.join(str(obj['file'].id) for obj in created)
+    response = client.get(f'/catalog/info?ids={ids}')
+
+    assert response.status_code == 200
+    files = response.json()['files']
+    assert len(files) == len(created)
+
+    by_id = {file['id']: file for file in files}
+    for obj in created:
+        file_id = str(obj['file'].id)
+        assert file_id in by_id
+        assert by_id[file_id]['note'] == obj['file'].note
+        assert by_id[file_id]['type'] == obj['file'].type
+        assert set(by_id[file_id]['tags']) == {tag.name for tag in obj['tags']}
+
+
+@pytest.mark.usefixtures('apply_migrations')
+def test_get_files_info_skips_missing_ids(client, create_file_with_tags_and_emoji):
+    created = create_file_with_tags_and_emoji(note='exists')
+    missing_id = '11111111-1111-1111-1111-111111111111'
+
+    response = client.get(f"/catalog/info?ids={created['file'].id},{missing_id}")
+
+    assert response.status_code == 200
+    files = response.json()['files']
+    assert [file['id'] for file in files] == [str(created['file'].id)]
+
+
+@pytest.mark.usefixtures('apply_migrations')
+def test_get_files_info_empty_ids_returns_400(client):
+    response = client.get('/catalog/info?ids=')
+    assert response.status_code == 400
+    assert response.json()['detail']
+
+
+@pytest.mark.usefixtures('apply_migrations')
+def test_get_files_info_invalid_ids_returns_400(client):
+    response = client.get('/catalog/info?ids=not-a-uuid')
+    assert response.status_code == 400
+    assert response.json()['detail']
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('apply_migrations')
 async def test_fileinfo_update_status(client, created_storage):
