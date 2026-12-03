@@ -25,6 +25,14 @@ async def get_file_by_id(session: AsyncSession, file_id: uuid.UUID) -> File:
     return result.scalars().first()
 
 
+async def get_files_by_ids(session: AsyncSession, file_ids: List[uuid.UUID]) -> List[File]:
+    """
+    Возвращает список File из списка id файлов
+    """
+    result = await session.execute(select(File).where(File.id.in_(file_ids)))
+    return result.scalars().all()
+
+
 async def create_file(
     session: AsyncSession,
     filename: str,

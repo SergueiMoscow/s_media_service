@@ -31,6 +31,7 @@ from repositories.catalog import (
     get_file_by_name,
     get_file_tags,
     get_files_by_filter,
+    get_files_by_ids,
     get_files_by_names,
     get_items_for_main_page,
     get_tags_by_file_id,
@@ -328,6 +329,38 @@ async def get_files_data_from_catalog_by_names_list(
             nf.emoji = emoji_dict.get(file_db.id, [])
 
     return storage_files
+
+
+async def get_files_info_service(file_ids: List[uuid.UUID]) -> List[CatalogFileResponseResult]:
+    """
+    Возвращает метаданные (note/tags/emoji/...) файлов каталога по списку files.id.
+    Read-only: без проверки владельца и без фильтра по status.
+    """
+    async with AsyncSession() as session:
+        files = await get_files_by_ids(session, file_ids)
+        tags = await get_tags_by_file_ids(session, file_ids)
+
+        tags_dict = defaultdict(list)
+        for tag in tags:
+            tags_dict[tag.file_id].append(tag.name)
+
+        result = []
+        for file in files:
+            emoji = await get_emoji_counts_by_file_id(session, file.id)
+            result.append(
+                CatalogFileResponseResult(
+                    id=file.id,
+                    type=file.type,
+                    note=file.note,
+                    tags=tags_dict.get(file.id, []),
+                    is_public=file.is_public,
+                    status=file.status,
+                    size=file.size,
+                    emoji=emoji,
+                    created_at=file.created_at,
+                )
+            )
+    return result
 
 
 async def get_user_tags_service(user_id: uuid.UUID) -> List[str]:
