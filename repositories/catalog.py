@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from db.connector import AsyncSession
 from db.models import Emoji as EmojiModel
-from db.models import File, FileStatus, Tag
+from db.models import File, FileNote, FileStatus, FileTagHide, Storage, Tag
 from repositories.storages import get_storage_by_id
 from schemas.catalog import CatalogContentRequest, CreateTagParams
 from schemas.storage import EmojiCount
@@ -277,8 +277,52 @@ def _storage_path_prefix(path: str) -> str:
     return path if path.endswith('/') else path + '/'
 
 
-def _apply_catalog_filters(query, storage, params: CatalogContentRequest):
-    """Применяет общие условия фильтра каталога к запросу (без пагинации/сортировки)."""
+def _storages_condition(storages: List[Storage]):
+    """Файл лежит в одном из хранилищ (префикс пути с завершающим '/')."""
+    return or_(
+        *[
+            File.name.startswith(_storage_path_prefix(storage.path), autoescape=True)
+            for storage in storages
+        ]
+    )
+
+
+async def get_tags_in_storages(session: AsyncSession, storages: List[Storage]) -> List[str]:
+    """Различные имена тегов на файлах этих хранилищ (по алфавиту)."""
+    if not storages:
+        return []
+    result = await session.execute(
+        select(Tag.name)
+        .join(File, File.id == Tag.file_id)
+        .where(_storages_condition(storages), Tag.name.is_not(None))
+        .distinct()
+        .order_by(Tag.name)
+    )
+    return list(result.scalars().all())
+
+
+async def get_tag_rows_in_storages(
+    session: AsyncSession, storages: List[Storage], name: str
+) -> List[Tag]:
+    """Строки тега `name` на файлах этих хранилищ."""
+    if not storages:
+        return []
+    result = await session.execute(
+        select(Tag)
+        .join(File, File.id == Tag.file_id)
+        .where(_storages_condition(storages), Tag.name == name)
+    )
+    return list(result.scalars().all())
+
+
+def _apply_catalog_filters(
+    query, storage, params: CatalogContentRequest, actor_id: uuid.UUID | None = None
+):
+    """Применяет общие условия фильтра каталога к запросу (без пагинации/сортировки).
+
+    `actor_id` — проекция пользователя: поиск по личному описанию (если есть) и фильтр
+    тегов без скрытых им тегов (shared-users).
+    """
     # Скрываем убранные из каталога файлы
     query = query.where(File.status == FileStatus.ACTIVE.value)
 
@@ -293,16 +337,33 @@ def _apply_catalog_filters(query, storage, params: CatalogContentRequest):
     if params.date_to is not None:
         query = query.where(File.created_at <= params.date_to)
 
-    # Фильтр по поиску в заметках
+    # Фильтр по поиску в заметках (с учётом личного описания actor'а)
     if params.search:
-        query = query.where(File.note.ilike(f"%{params.search}%"))
+        if actor_id is not None:
+            personal_note = (
+                select(FileNote.note)
+                .where(FileNote.file_id == File.id, FileNote.user_id == actor_id)
+                .correlate(File)
+                .scalar_subquery()
+            )
+            note_expr = func.coalesce(personal_note, File.note)
+        else:
+            note_expr = File.note
+        query = query.where(note_expr.ilike(f"%{params.search}%"))
 
     # Фильтр по тегам: файлы со всеми перечисленными тегами (уникальные)
     if params.tags:
         unique_tags = set(params.tags)
+        tags_query = select(Tag.file_id).where(Tag.name.in_(unique_tags))
+        if actor_id is not None:
+            hidden = select(FileTagHide.id).where(
+                FileTagHide.file_id == Tag.file_id,
+                FileTagHide.user_id == actor_id,
+                FileTagHide.name == Tag.name,
+            )
+            tags_query = tags_query.where(~hidden.exists())
         files_with_all_tags = (
-            select(Tag.file_id)
-            .where(Tag.name.in_(unique_tags))
+            tags_query
             .group_by(Tag.file_id)
             .having(func.count(Tag.name.distinct()) == len(unique_tags))
             .subquery()
@@ -317,7 +378,10 @@ def _apply_catalog_filters(query, storage, params: CatalogContentRequest):
 
 
 async def get_files_by_filter(
-    session: AsyncSession, storage_id: uuid.UUID, params: CatalogContentRequest
+    session: AsyncSession,
+    storage_id: uuid.UUID,
+    params: CatalogContentRequest,
+    actor_id: uuid.UUID | None = None,
 ) -> List[File]:
     """
     Ищет записи File с фильтром, сортировкой и пагинацией
@@ -327,7 +391,7 @@ async def get_files_by_filter(
     if storage is None:
         return []  # или выбросьте исключение, если хранилище должно быть гарантированно найдено
 
-    query = _apply_catalog_filters(select(File), storage, params)
+    query = _apply_catalog_filters(select(File), storage, params, actor_id)
 
     # Сортировка
     if params.sort_direction == 'desc':
@@ -345,7 +409,10 @@ async def get_files_by_filter(
 
 
 async def get_total_count_by_filter(
-        session: AsyncSession, storage_id: uuid.UUID, params: CatalogContentRequest
+        session: AsyncSession,
+        storage_id: uuid.UUID,
+        params: CatalogContentRequest,
+        actor_id: uuid.UUID | None = None,
 ) -> int:
     """
     Считает общее количество записей для функции get_files_by_filter.
@@ -357,7 +424,7 @@ async def get_total_count_by_filter(
     if storage is None:
         return 0  # или выбросьте исключение, если хранилище должно быть гарантированно найдено
 
-    query = _apply_catalog_filters(select(func.count(File.id)), storage, params)
+    query = _apply_catalog_filters(select(func.count(File.id)), storage, params, actor_id)
 
     result = await session.execute(query)
     return result.scalar()

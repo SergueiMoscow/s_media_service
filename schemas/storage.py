@@ -96,6 +96,7 @@ class StorageFile(BaseModel):
     group: FileGroup | None = None
     # Data from DB
     note: str | None = None
+    note_is_personal: bool = False
     is_public: bool = False
     tags: list[str] = []
     emoji: list[EmojiCount] = []

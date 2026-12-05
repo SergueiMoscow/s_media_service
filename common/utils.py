@@ -26,6 +26,24 @@ async def get_header_user_id(x_user_id: str = Header(None)):
         raise HTTPException(status_code=400, detail=f'Invalid X-USER-ID header, {e}') from e
 
 
+async def get_header_actor_id(
+    x_actor_id: str = Header(None), x_user_id: str = Header(None)
+) -> UUID | None:
+    """Кто реально действует: X-ACTOR-ID, иначе X-USER-ID (или None).
+
+    X-USER-ID — владелец хранилища (права проверяет API), X-ACTOR-ID — пользователь,
+    от имени которого API делает запрос (автор тегов, личные описания/скрытия).
+    """
+    raw = x_actor_id or x_user_id
+    if not raw:
+        return None
+    try:
+        return UUID(raw)
+    except ValueError as e:
+        header = 'X-ACTOR-ID' if x_actor_id else 'X-USER-ID'
+        raise HTTPException(status_code=400, detail=f'Invalid {header} header, {e}') from e
+
+
 async def verify_api_key(x_api_key: str | None = Header(default=None, alias='X-API-Key')):
     """
     Проверка ключа сервиса для всех роутов (зависимость уровня приложения).

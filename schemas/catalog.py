@@ -26,6 +26,7 @@ class CatalogFileRequest(BaseModel):
     """
 
     user_id: uuid.UUID | None = None  # Подставляется позже из header, поэтому None
+    actor_id: uuid.UUID | None = None  # Из X-ACTOR-ID (иначе = user_id); тело не учитывается
     ip: str
     # Параметры идентификации
     # Либо id
@@ -67,10 +68,16 @@ class CatalogFileResponseResult(BaseModel):
     is_public: bool | None = None
     status: str | None = None
     note: str | None = None
+    # Описание — личное (file_notes) у пользователя, для которого собран ответ.
+    note_is_personal: bool = False
+    # Автор общего описания (NULL — владелец хранилища).
+    note_created_by: uuid.UUID | None = None
     size: int | None = None  # При создании записи добавляется позже, в repository, поэтому None
     tags: list[str] = []
     emoji: list[EmojiCount] = []
     created_at: datetime = None
+    # Хранилище файла (заполняется в GET /catalog/info).
+    storage_id: uuid.UUID | None = None
 
 
 class CatalogFileResponse(BaseModel):
@@ -87,6 +94,22 @@ class ListCatalogFilesResponseWithPagination(BaseModel):
     files: List[CatalogFileResponseResult]
     status_code: int = status.HTTP_200_OK
     pagination: Pagination
+
+
+class TagRenameRequest(BaseModel):
+    storage_ids: List[uuid.UUID]
+    old: str
+    new: str
+
+    @field_validator('old', 'new')
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError('tag name must not be empty')
+        if len(value) > 30:
+            raise ValueError('tag name is too long (max 30)')
+        return value
 
 
 class CreateTagParams(BaseModel):

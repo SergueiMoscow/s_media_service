@@ -29,7 +29,9 @@ class FolderManager:
         order_by: OrderFolder = OrderFolder.NAME,
         page_number: int = 1,
         page_size: int = PAGE_SIZE,
+        actor_id=None,
     ):
+        self.actor_id = actor_id  # Для личной проекции note/tags (shared-users)
         self.path = storage_path
         self.order_by = order_by
         self.page_number = page_number
@@ -103,7 +105,9 @@ class FolderManager:
         nested_files = nested_files[pagination[2] : pagination[3]]
 
         # Дополняем nested_files данными из БД:
-        nested_files = await get_files_data_from_catalog_by_names_list(nested_files)
+        nested_files = await get_files_data_from_catalog_by_names_list(
+            nested_files, actor_id=self.actor_id
+        )
 
         time_last_modified = os.path.getmtime(self.path)
         folders_count, files_count, size = await self._count_elements_and_size(self.path)
@@ -205,6 +209,7 @@ class StorageManager:
         order_by: OrderFolder = OrderFolder.NAME,
         page_number: int = 1,
         page_size: int = PAGE_SIZE,
+        actor_id=None,
     ):
         self.storage = storage
         self.page_number = page_number
@@ -217,6 +222,7 @@ class StorageManager:
             order_by=self.order_by,
             page_number=page_number,
             page_size=page_size,
+            actor_id=actor_id,
         )
 
     async def get_storage_folder_content(

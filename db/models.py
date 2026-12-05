@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -81,6 +82,8 @@ class File(Base):
         default=FileStatus.ACTIVE.value,
         server_default=text("'active'"),
     )
+    # Автор текущего общего описания; NULL — владелец хранилища.
+    note_created_by = Column(GUID, nullable=True)
     created = Column(DateTime, nullable=False, comment='File creation time')
     created_at = Column(DateTime, server_default=text('NOW()'), comment='Record creation time')
     tags = relationship('Tag', backref=backref('file', lazy=LAZY_TYPE), lazy=LAZY_TYPE)
@@ -97,6 +100,35 @@ class Tag(Base):
     ip = Column(String(StringSize.LENGTH_IP))
     created_by = Column(GUID)  # Нет связи, т.к. пользователь из другой базы.
     created_at = Column(DateTime, server_default=text('NOW()'), comment='Record creation time')
+
+
+class FileNote(Base):
+    """Личное описание файла (проекция пользователя поверх files.note)."""
+
+    __tablename__ = 'file_notes'
+    __table_args__ = (UniqueConstraint('file_id', 'user_id', name='uq_file_notes_file_user'),)
+
+    id = Column(GUID, nullable=False, default=uuid.uuid4, unique=True, primary_key=True)
+    file_id = Column(GUID, ForeignKey('files.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(GUID, nullable=False)  # Пользователь из БД API.
+    note = Column(String(StringSize.LENGTH_FILE_DESCRIPTION), nullable=False)
+    created_at = Column(DateTime, server_default=text('NOW()'))
+    updated_at = Column(DateTime, server_default=text('NOW()'), onupdate=text('NOW()'))
+
+
+class FileTagHide(Base):
+    """Тег файла, скрытый пользователем «для себя»."""
+
+    __tablename__ = 'file_tag_hides'
+    __table_args__ = (
+        UniqueConstraint('file_id', 'user_id', 'name', name='uq_file_tag_hides_file_user_name'),
+    )
+
+    id = Column(GUID, nullable=False, default=uuid.uuid4, unique=True, primary_key=True)
+    file_id = Column(GUID, ForeignKey('files.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(GUID, nullable=False)  # Пользователь из БД API.
+    name = Column(String(StringSize.LENGTH_TAG), nullable=False)
+    created_at = Column(DateTime, server_default=text('NOW()'))
 
 
 class Emoji(Base):

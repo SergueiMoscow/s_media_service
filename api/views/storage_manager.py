@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from common.exceptions import BadRequest, BaseApiException
 from common.settings import settings
-from common.utils import get_header_user_id
+from common.utils import get_header_actor_id, get_header_user_id
 from schemas.catalog import CatalogFileRequest, CatalogFileResponse
 from schemas.storage import FolderContentResponse, Pagination, StorageSummaryResponse
 from services.catalog import file_add_data_service
@@ -29,6 +29,7 @@ async def get_storage_content(
     page: int = 1,
     page_size: int = PAGE_SIZE,
     order_by: OrderFolder = OrderFolder.NAME,
+    actor_id: uuid.UUID | None = Depends(get_header_actor_id),
 ) -> FolderContentResponse:
     storage = await get_storage_by_id_service(storage_id)
     storage_content = StorageManager(
@@ -37,6 +38,7 @@ async def get_storage_content(
         order_by=order_by,
         page_number=page,
         page_size=page_size,
+        actor_id=actor_id,
     )
     # try:
     results = await storage_content.get_storage_folder_content()
@@ -116,10 +118,13 @@ async def get_file(
 
 @router.post('/fileinfo')
 async def add_or_change_data(
-    data: CatalogFileRequest, user_id: uuid.UUID = Depends(get_header_user_id)
+    data: CatalogFileRequest,
+    user_id: uuid.UUID = Depends(get_header_user_id),
+    actor_id: uuid.UUID | None = Depends(get_header_actor_id),
 ) -> CatalogFileResponse:
     try:
         data.user_id = user_id
+        data.actor_id = actor_id
         result = await file_add_data_service(data)
     except FileNotFoundError as e:
         raise BadRequest(error_code='file_not_found', error_message=str(e)) from e
