@@ -1,9 +1,12 @@
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.responses import StreamingResponse
 
 from common.settings import settings
+from db.connector import Session
+from db.models import File
 from schemas.catalog import CatalogFileRequest
 from schemas.storage import Emoji
 
@@ -281,3 +284,34 @@ def test_fileinfo_rotation_invalid(client, created_storage):
     payload['rotation'] = 45
     response = client.post('/storage/fileinfo', json=payload, headers=headers)
     assert response.status_code == 400
+
+
+@pytest.mark.usefixtures('apply_migrations')
+def test_catalog_video_duration(client, created_storage):
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    data = CatalogFileRequest(
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+    )
+    response = client.post(
+        '/storage/fileinfo', json=data.model_dump(mode='json'), headers=headers
+    )
+    file_id = response.json()['result']['id']
+    with Session() as session:
+        file = session.get(File, uuid.UUID(file_id))
+        file.type = 'mp4'
+        session.commit()
+
+    with patch('services.catalog.probe_duration_sync', return_value=0.08) as probe:
+        content = client.get(f'/catalog/content?storage_id={created_storage.id}')
+        info = client.get(f'/catalog/info?ids={file_id}')
+
+    assert content.status_code == 200
+    files = content.json()['files']
+    assert len(files) == 1
+    assert files[0]['duration'] == 0.08
+    assert info.status_code == 200
+    assert info.json()['files'][0]['duration'] == 0.08
+    assert probe.call_count == 2

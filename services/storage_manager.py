@@ -1,3 +1,4 @@
+import asyncio
 import os
 from datetime import datetime
 from enum import Enum
@@ -15,6 +16,7 @@ from schemas.storage import (
     media_extensions,
 )
 from services.catalog import get_files_data_from_catalog_by_names_list
+from services.video import probe_duration_sync
 
 PAGE_SIZE = 20
 
@@ -131,6 +133,11 @@ class FolderManager:
         nested_files = await get_files_data_from_catalog_by_names_list(
             nested_files, actor_id=self.actor_id
         )
+
+        # Длительность видео — только для файлов текущей страницы.
+        for file in nested_files:
+            if file.group == FileGroup.VIDEO:
+                file.duration = await asyncio.to_thread(probe_duration_sync, file.full_path)
 
         time_last_modified = os.path.getmtime(self.path)
         folders_count, files_count, size = await self._count_elements_and_size(self.path)

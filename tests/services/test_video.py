@@ -1,8 +1,25 @@
+import subprocess
 from unittest import mock
 
 import pytest
 
 from services import video
+
+
+def test_probe_duration_sync_parses_seconds():
+    completed = subprocess.CompletedProcess(
+        args=[], returncode=0, stdout=b'{"format": {"duration": "5.410000"}}'
+    )
+    with mock.patch.object(video, '_run', return_value=completed):
+        assert video.probe_duration_sync('clip.mov') == 5.41
+
+
+def test_probe_duration_sync_failure_returns_none():
+    completed = subprocess.CompletedProcess(args=[], returncode=1, stdout=b'')
+    with mock.patch.object(video, '_run', return_value=completed):
+        assert video.probe_duration_sync('clip.mov') is None
+    with mock.patch.object(video, '_run', side_effect=FileNotFoundError):
+        assert video.probe_duration_sync('clip.mov') is None
 
 
 @pytest.mark.parametrize(

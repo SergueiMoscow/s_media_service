@@ -32,11 +32,15 @@ def media_folder(tmp_path):
 @pytest.mark.usefixtures('apply_migrations')
 async def test_folder_content_hides_non_media(media_folder):
     folder = FolderManager(str(media_folder))
-    content = await folder.get_folder_content()
+    with mock.patch('services.storage_manager.probe_duration_sync', return_value=5.4):
+        content = await folder.get_folder_content()
     assert {file.name for file in content.files} == {'photo.jpg', 'clip.mov', 'video.mp4'}
     assert content.files_count.direct == 3
     assert content.files_count.total == 4  # + nested/deep.png
     assert content.size == 4  # размер только медиафайлов
+    # Длительность — только у видео.
+    durations = {file.name: file.duration for file in content.files}
+    assert durations == {'photo.jpg': None, 'clip.mov': 5.4, 'video.mp4': 5.4}
 
 
 @pytest.mark.usefixtures('apply_migrations')

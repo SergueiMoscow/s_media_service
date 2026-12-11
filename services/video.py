@@ -65,6 +65,24 @@ def probe_codecs(path: str) -> tuple[str, str] | None:
     return video, audio
 
 
+def probe_duration_sync(path: str) -> float | None:
+    """Длительность видео в секундах через ffprobe; None если определить не удалось."""
+    try:
+        result = _run(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', path],
+            PROBE_TIMEOUT,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        value = json.loads(result.stdout).get('format', {}).get('duration')
+        return float(value) if value is not None else None
+    except (ValueError, TypeError):
+        return None
+
+
 def is_browser_playable(path: str) -> bool:
     extension = os.path.splitext(path)[1].lstrip('.').lower()
     if extension not in _PLAYABLE_CONTAINERS:

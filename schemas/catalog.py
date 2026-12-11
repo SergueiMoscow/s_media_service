@@ -76,6 +76,7 @@ class CatalogFileResponseResult(BaseModel):
     is_public: bool | None = None
     status: str | None = None
     rotation: int = 0
+    duration: float | None = None  # Длительность видео в секундах (ffprobe)
     note: str | None = None
     # Описание — личное (file_notes) у пользователя, для которого собран ответ.
     note_is_personal: bool = False

@@ -8,6 +8,7 @@
 Теоретически один файл может быть в нескольких storage (если они вложены), но за "правильный"
     берётся storage с самым длинным путём
 """
+import asyncio
 import datetime
 import uuid
 from collections import defaultdict
@@ -61,9 +62,10 @@ from schemas.catalog import (
     ListCatalogFilesResponse, ListCatalogFilesResponseWithPagination,
     TagRenameRequest,
 )
-from schemas.storage import EmojiCount, StorageFile, Pagination
+from schemas.storage import EmojiCount, FileGroup, StorageFile, Pagination
 from services.CacheManager import CacheManager
 from services.storage_file import ResponseFile
+from services.video import probe_duration_sync
 
 
 class CatalogFileBase:
@@ -465,6 +467,9 @@ async def get_files_info_service(
         for file in files:
             emoji = await get_emoji_counts_by_file_id(session, file.id)
             storage = await find_storage_by_path(session, file.name)
+            duration = None
+            if FileGroup.get_group(file.type or '') == FileGroup.VIDEO:
+                duration = await asyncio.to_thread(probe_duration_sync, file.name)
             result.append(
                 CatalogFileResponseResult(
                     id=file.id,
@@ -475,6 +480,7 @@ async def get_files_info_service(
                     is_public=file.is_public,
                     status=file.status,
                     rotation=file.rotation,
+                    duration=duration,
                     size=file.size,
                     emoji=emoji,
                     created_at=file.created_at,
@@ -570,6 +576,9 @@ class ListCatalogFileResponse:
         result = []
         for file in files:
             emoji_count = await get_emoji_counts_by_file_id(session, file.id)
+            duration = None
+            if FileGroup.get_group(file.type or '') == FileGroup.VIDEO:
+                duration = await asyncio.to_thread(probe_duration_sync, file.name)
             result.append(CatalogFileResponseResult(
                 id=file.id,
                 is_public=file.is_public,
@@ -578,6 +587,7 @@ class ListCatalogFileResponse:
                 note=file.note,
                 note_created_by=file.note_created_by,
                 rotation=file.rotation,
+                duration=duration,
                 size=file.size,
                 tags=[tag.name for tag in file.tags],
                 emoji=emoji_count,

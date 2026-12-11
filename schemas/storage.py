@@ -123,6 +123,7 @@ class StorageFile(BaseModel):
     created: datetime
     updated: datetime
     group: FileGroup | None = None
+    duration: float | None = None  # Длительность видео в секундах (ffprobe)
     # Data from DB
     rotation: int = 0  # Ручной поворот фото: 0/90/180/270 (по часовой)
     note: str | None = None
