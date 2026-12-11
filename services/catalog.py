@@ -156,6 +156,7 @@ class CatalogFileBase:
             or self.data.remove_tag is not None
             or self.data.is_public is not None
             or self.data.status is not None
+            or self.data.rotation is not None
         )
         if not has_sensitive_fields:
             return True
@@ -224,6 +225,10 @@ class CatalogFileChange(CatalogFileBase):
         note = self.data.note
         base_note = note is not None and self._note_goes_to_base()
         note_author = None if self.is_owner or not note else self.actor_id
+        rotation_changed = (
+            self.data.rotation is not None
+            and (self.file is None or self.file.rotation != self.data.rotation)
+        )
         async with AsyncSession() as session:
             if self.file is None:
                 self.file = await create_file(
@@ -232,6 +237,7 @@ class CatalogFileChange(CatalogFileBase):
                     note if base_note else None,
                     self.data.is_public,
                     status=self.data.status.value if self.data.status is not None else None,
+                    rotation=self.data.rotation,
                 )
                 if base_note:
                     self.file.note_created_by = note_author
@@ -242,9 +248,13 @@ class CatalogFileChange(CatalogFileBase):
                     note=note if base_note else None,
                     is_public=self.data.is_public if self.data.is_public is not None else None,
                     status=self.data.status.value if self.data.status is not None else None,
+                    rotation=self.data.rotation,
                 )
                 if base_note:
                     self.file.note_created_by = note_author
+            if rotation_changed:
+                # Кэш превью не учитывает поворот — сбрасываем, иначе отдастся старый.
+                CacheManager(self.file.name).invalidate_previews()
             if note is not None and self.actor_id is not None:
                 if base_note or note == '':
                     await delete_personal_note(session, self.file.id, self.actor_id)
@@ -261,6 +271,7 @@ class CatalogFileChange(CatalogFileBase):
             type=self.file.type,
             is_public=self.file.is_public,
             status=self.file.status,
+            rotation=self.file.rotation,
         )
 
     async def _change_tags(self):
@@ -405,6 +416,7 @@ async def get_files_data_from_catalog_by_names_list(
             nf.note = personal_note if personal_note is not None else file_db.note
             nf.note_is_personal = personal_note is not None
             nf.is_public = file_db.is_public
+            nf.rotation = file_db.rotation
             nf.tags = tags_dict.get(file_db.id, [])
             nf.emoji = emoji_dict.get(file_db.id, [])
 
@@ -462,6 +474,7 @@ async def get_files_info_service(
                     tags=tags_dict.get(file.id, []),
                     is_public=file.is_public,
                     status=file.status,
+                    rotation=file.rotation,
                     size=file.size,
                     emoji=emoji,
                     created_at=file.created_at,
@@ -564,6 +577,7 @@ class ListCatalogFileResponse:
                 type=file.type,
                 note=file.note,
                 note_created_by=file.note_created_by,
+                rotation=file.rotation,
                 size=file.size,
                 tags=[tag.name for tag in file.tags],
                 emoji=emoji_count,
@@ -600,6 +614,7 @@ async def get_items_for_main_page_service(
                 status=file.status,
                 note=file.note,
                 type=file.type,
+                rotation=file.rotation,
                 size=file.size,
                 tags=[tag.name for tag in tags],
                 emoji=emoji_count,
@@ -615,7 +630,8 @@ async def get_catalog_file_service(file_id: uuid.UUID, width: int = settings.PRE
     result = ResponseFile(
         filename=file.name,
         cache_manager=CacheManager(file.name),
-        width=width
+        width=width,
+        rotation=file.rotation,
     )
     return await result.get_preview()
 
@@ -630,6 +646,7 @@ async def get_catalog_original_file_service(
     result = ResponseFile(
         filename=file.name,
         cache_manager=CacheManager(file.name),
+        rotation=file.rotation,
     )
     return await result.get_original(range_header=range_header)
 

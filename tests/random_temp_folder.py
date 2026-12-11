@@ -40,7 +40,8 @@ class RandomTempFolder:
                 self.create_random_folder(parent=folder_name, depth=depth - 1)
 
     def create_random_file(self, folder):
-        file_name = os.path.join(folder, f'file_{random.randint(1, 1000)}.txt')
+        # Листинг хранилища считает только медиафайлы (белый список расширений).
+        file_name = os.path.join(folder, f'file_{random.randint(1, 1000)}.jpg')
         file_size = random.randint(MIN_SIZE, MAX_SIZE)
         if not os.path.isfile(file_name):
             with open(file_name, 'wb') as file_out:

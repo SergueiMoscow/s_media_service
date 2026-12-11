@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     SWAGGER_URL: str | None = None
     REDOC_URL: str | None = None
     PER_PAGE: int = 10
+    # Белый список расширений медиафайлов в листинге хранилища (через запятую).
+    # Пусто — фото + видео из FileGroup (schemas/storage.py).
+    MEDIA_EXTENSIONS: str = ''
     # For cache
     CACHE_DIR: str = '/tmp/s_media_service'
     THUMBNAIL_WIDTH: int = 200

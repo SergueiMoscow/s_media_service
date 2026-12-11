@@ -235,3 +235,49 @@ async def test_fileinfo_update_status(client, created_storage):
     result = response.json()['result']
     assert result['status'] == 'inactive'
     assert result['id'] == created_id
+
+
+@pytest.mark.usefixtures('apply_migrations')
+def test_fileinfo_rotation(client, created_storage):
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    data = CatalogFileRequest(
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+        rotation=90,
+    )
+    response = client.post(
+        '/storage/fileinfo', json=data.model_dump(mode='json'), headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json()['result']['rotation'] == 90
+
+    # Повторное сохранение без rotation не сбрасывает поворот.
+    note_data = CatalogFileRequest(
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+        note='заметка',
+    )
+    response = client.post(
+        '/storage/fileinfo', json=note_data.model_dump(mode='json'), headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json()['result']['rotation'] == 90
+
+
+@pytest.mark.usefixtures('apply_migrations')
+def test_fileinfo_rotation_invalid(client, created_storage):
+    headers = {'X-USER-ID': str(created_storage.user_id)}
+    data = CatalogFileRequest(
+        ip='127.0.0.1',
+        filename='folder.png',
+        storage_id=created_storage.id,
+        folder_path='',
+    )
+    payload = data.model_dump(mode='json')
+    payload['rotation'] = 45
+    response = client.post('/storage/fileinfo', json=payload, headers=headers)
+    assert response.status_code == 400

@@ -2,14 +2,19 @@ import io
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from common.exceptions import BadRequest, BaseApiException
 from common.settings import settings
 from common.utils import get_header_actor_id, get_header_user_id
 from schemas.catalog import CatalogFileRequest, CatalogFileResponse
-from schemas.storage import FolderContentResponse, Pagination, StorageSummaryResponse
+from schemas.storage import (
+    FolderContentResponse,
+    MediaFilter,
+    Pagination,
+    StorageSummaryResponse,
+)
 from services.catalog import file_add_data_service
 from services.collage_maker import CollageMaker
 from services.storage_content import get_storage_collage_service, get_storages_summary_service
@@ -29,6 +34,7 @@ async def get_storage_content(
     page: int = 1,
     page_size: int = PAGE_SIZE,
     order_by: OrderFolder = OrderFolder.NAME,
+    media: MediaFilter = MediaFilter.ALL,
     actor_id: uuid.UUID | None = Depends(get_header_actor_id),
 ) -> FolderContentResponse:
     storage = await get_storage_by_id_service(storage_id)
@@ -39,6 +45,7 @@ async def get_storage_content(
         page_number=page,
         page_size=page_size,
         actor_id=actor_id,
+        media=media,
     )
     # try:
     results = await storage_content.get_storage_folder_content()
@@ -100,7 +107,11 @@ async def get_preview(
 
 @router.get('/file/{storage_id}')
 async def get_file(
-    storage_id: uuid.UUID, folder: str, filename: str, width: int | None = None
+    storage_id: uuid.UUID,
+    folder: str,
+    filename: str,
+    request: Request,
+    width: int | None = None,
 ) -> StreamingResponse:
     if not width:
         width = settings.PREVIEW_WIDTH
@@ -111,6 +122,7 @@ async def get_file(
         filename=filename,
         width=width,
         preview=False,
+        range_header=request.headers.get('range'),
     )
     # except Exception as e:
     #     print(e)

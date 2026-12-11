@@ -39,3 +39,10 @@ class CacheManager:
     def save_bytes_to_cache(self, byte_string: bytes, width: int):
         with open(self._get_cache_file_path(width=width), 'wb') as f:
             f.write(byte_string)
+
+    def invalidate_previews(self) -> None:
+        """Удаляет кэш превью файла (все ширины) — например, после поворота."""
+        stem = Path(self.original_path).stem
+        for name in os.listdir(self.cache_dir):
+            if name.startswith(f'{stem}_') and name.endswith('.jpg'):
+                os.remove(os.path.join(self.cache_dir, name))

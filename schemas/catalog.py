@@ -7,7 +7,7 @@ from starlette import status
 
 from common.settings import settings
 from db.models import FileStatus
-from schemas.storage import EmojiCount, Pagination
+from schemas.storage import EmojiCount, MediaFilter, Pagination
 
 
 class CatalogFileRequest(BaseModel):
@@ -43,6 +43,7 @@ class CatalogFileRequest(BaseModel):
     emoji: str | None = None
     remove_tag: str | None = None
     status: FileStatus | None = None  # None - не меняется. active/inactive.
+    rotation: int | None = None  # None - не меняется. Поворот фото: 0/90/180/270.
 
     @field_validator('folder_path')
     @classmethod
@@ -50,6 +51,13 @@ class CatalogFileRequest(BaseModel):
         if value is None:
             return value
         return value.lstrip('/')
+
+    @field_validator('rotation')
+    @classmethod
+    def validate_rotation(cls, value: int | None) -> int | None:
+        if value is not None and value not in (0, 90, 180, 270):
+            raise ValueError('rotation must be one of 0, 90, 180, 270')
+        return value
 
 
 class CatalogFileResponseResult(BaseModel):
@@ -67,6 +75,7 @@ class CatalogFileResponseResult(BaseModel):
     type: str | None = None
     is_public: bool | None = None
     status: str | None = None
+    rotation: int = 0
     note: str | None = None
     # Описание — личное (file_notes) у пользователя, для которого собран ответ.
     note_is_personal: bool = False
@@ -131,6 +140,7 @@ class CatalogContentRequest(BaseModel):
     search: str = ''
     tags: List[str] = []
     public: Optional[bool | str] = None
+    media: MediaFilter = MediaFilter.ALL
     sort: str = 'created_at'
     sort_direction: str = 'desc'
     readonly: bool = True  # По ссылке может быть readonly

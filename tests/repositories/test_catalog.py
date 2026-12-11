@@ -18,8 +18,10 @@ from repositories.catalog import (
     get_files_by_filter,
     get_items_for_main_page,
     get_total_count_by_filter,
+    patch_file,
 )
 from schemas.catalog import CatalogContentRequest
+from schemas.storage import MediaFilter
 
 
 @pytest.mark.usefixtures('apply_migrations')
@@ -281,3 +283,60 @@ async def test_large_size_and_ipv6_persist():
         session.execute(delete(models.Tag).where(models.Tag.file_id == file_id))
         session.execute(delete(models.File).where(models.File.id == file_id))
         session.commit()
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_create_and_patch_file_rotation(created_temp_file):
+    async with AsyncSession() as session:
+        file = await create_file(session, created_temp_file['name'], rotation=90)
+        await session.commit()
+    assert file.rotation == 90
+
+    async with AsyncSession() as session:
+        await patch_file(session, file.id, rotation=270)
+        await session.commit()
+    async with AsyncSession() as session:
+        updated = await get_file_by_name(session, created_temp_file['name'])
+    assert updated.rotation == 270
+
+    # rotation=None не меняет значение.
+    async with AsyncSession() as session:
+        await patch_file(session, file.id, note='x')
+        await session.commit()
+    async with AsyncSession() as session:
+        updated = await get_file_by_name(session, created_temp_file['name'])
+    assert updated.rotation == 270
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_catalog_media_filter(storage):
+    with Session() as session:
+        for name, type_ in [('a.jpg', 'jpg'), ('b.mp4', 'mp4'), ('c.mov', 'mov'), ('d.ppt', 'ppt')]:
+            session.add(
+                File(
+                    name=f'{storage.path}/{name}', type=type_, size=1,
+                    is_public=False, status='active', created=datetime.now(),
+                )
+            )
+        session.commit()
+
+    with patch('repositories.catalog.get_storage_by_id') as mock_storage:
+        mock_storage.return_value = storage
+        async with AsyncSession() as session:
+            photos = await get_files_by_filter(
+                session, storage.id, CatalogContentRequest(media=MediaFilter.PHOTO)
+            )
+            videos = await get_files_by_filter(
+                session, storage.id, CatalogContentRequest(media=MediaFilter.VIDEO)
+            )
+            everything = await get_files_by_filter(
+                session, storage.id, CatalogContentRequest(per_page=50)
+            )
+            total = await get_total_count_by_filter(
+                session, storage.id, CatalogContentRequest(media=MediaFilter.VIDEO)
+            )
+
+    assert {f.name for f in photos} == {f'{storage.path}/a.jpg'}
+    assert {f.name for f in videos} == {f'{storage.path}/b.mp4', f'{storage.path}/c.mov'}
+    assert len(everything) == 4
+    assert total == 2

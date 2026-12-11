@@ -5,7 +5,15 @@ from typing import List, Tuple
 
 from common.paths import safe_storage_path
 from db.models import Storage
-from schemas.storage import Count, FileGroup, Folder, StorageFile, StorageFolder
+from schemas.storage import (
+    Count,
+    FileGroup,
+    Folder,
+    MediaFilter,
+    StorageFile,
+    StorageFolder,
+    media_extensions,
+)
 from services.catalog import get_files_data_from_catalog_by_names_list
 
 PAGE_SIZE = 20
@@ -30,34 +38,49 @@ class FolderManager:
         page_number: int = 1,
         page_size: int = PAGE_SIZE,
         actor_id=None,
+        media: MediaFilter = MediaFilter.ALL,
     ):
         self.actor_id = actor_id  # Для личной проекции note/tags (shared-users)
         self.path = storage_path
         self.order_by = order_by
         self.page_number = page_number
         self.page_size = page_size
+        self.media = media
+        self.allowed_extensions = media_extensions()
 
-    @staticmethod
-    def _get_size(path) -> int:
+    def _match_media(self, name: str) -> bool:
+        """Файл проходит белый список расширений и фильтр фото/видео."""
+        extension = os.path.splitext(name)[1].lstrip('.').lower()
+        if extension not in self.allowed_extensions:
+            return False
+        if self.media == MediaFilter.PHOTO:
+            return FileGroup.IMAGE.match_extension(extension)
+        if self.media == MediaFilter.VIDEO:
+            return FileGroup.VIDEO.match_extension(extension)
+        return True
+
+    def _get_size(self, path) -> int:
         total = 0
         for dir_path, _, filenames in os.walk(path):
             for f in filenames:
+                if not self._match_media(f):
+                    continue
                 fp = os.path.join(dir_path, f)
                 total += os.path.getsize(fp) if os.path.isfile(fp) else 0
         return total
 
-    @staticmethod
-    def _get_counts(path) -> ((int, int), (int, int)):
+    def _get_counts(self, path) -> ((int, int), (int, int)):
         folder_count = file_count = 0
         direct_folder_count = direct_file_count = -1  # Случай, когда основная директория считается
 
         for _, dir_names, file_names in os.walk(path):
             folder_count += len(dir_names)
-            file_count += len(file_names)
+            media_files = [name for name in file_names if self._match_media(name)]
+            file_count += len(media_files)
 
             if direct_folder_count == -1:  # Если это первая итерация цикла
                 direct_folder_count += len(dir_names) + 1  # то считаем количество папок и файлов
-                direct_file_count += len(file_names) + 1  # внутри текущей папки
+                direct_file_count += len(media_files) + 1  # внутри текущей папки
 
         # return (direct_folder_count, folder_count), (direct_file_count, file_count)
         return {'direct': direct_folder_count, 'total': folder_count}, {
@@ -144,6 +167,8 @@ class FolderManager:
                 nested_folders.append(obj)
 
             elif os.path.isfile(nested_full_path):
+                if not self._match_media(name):
+                    continue
                 file_info = await self.get_file_info(nested_full_path)
                 # catalog_info = await get_file_data_from_catalog_by_fullname(nested_full_path)
                 # Инфу из БД сюда не ставим, т.к. она нужно ТОЛЬКО на срез пагинации.
@@ -210,6 +235,7 @@ class StorageManager:
         page_number: int = 1,
         page_size: int = PAGE_SIZE,
         actor_id=None,
+        media: MediaFilter = MediaFilter.ALL,
     ):
         self.storage = storage
         self.page_number = page_number
@@ -223,6 +249,7 @@ class StorageManager:
             page_number=page_number,
             page_size=page_size,
             actor_id=actor_id,
+            media=media,
         )
 
     async def get_storage_folder_content(

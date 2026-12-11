@@ -75,6 +75,8 @@ class File(Base):
     name = Column(String(StringSize.LENGTH_FILE_NAME))
     type = Column(String(StringSize.LENGTH_FILE_TYPE))
     note = Column(String(StringSize.LENGTH_FILE_DESCRIPTION), nullable=True, default=None)
+    # Ручной поворот фото по часовой стрелке: 0/90/180/270.
+    rotation = Column(Integer, nullable=False, default=0, server_default=text('0'))
     is_public = Column(Boolean, nullable=False, default=False)
     status = Column(
         String(StringSize.LENGTH_STATUS),

@@ -12,7 +12,7 @@ from db.models import Emoji as EmojiModel
 from db.models import File, FileNote, FileStatus, FileTagHide, Storage, Tag
 from repositories.storages import get_storage_by_id
 from schemas.catalog import CatalogContentRequest, CreateTagParams
-from schemas.storage import EmojiCount
+from schemas.storage import EmojiCount, FileGroup, MediaFilter
 
 
 async def get_file_by_name(session: AsyncSession, filename: str) -> File:
@@ -39,6 +39,7 @@ async def create_file(
     note: str | None = None,
     is_public: bool | None = None,
     status: str | None = None,
+    rotation: int | None = None,
 ) -> File:
 
     file_info = os.stat(filename)
@@ -52,6 +53,8 @@ async def create_file(
     )
     if status is not None:
         file.status = status
+    if rotation is not None:
+        file.rotation = rotation
     session.add(file)
     await session.flush()
     return file
@@ -74,6 +77,7 @@ async def patch_file(
     note: str | None = None,
     is_public: bool | None = None,
     status: str | None = None,
+    rotation: int | None = None,
 ) -> File:
     file = await get_file_by_id(session, file_id)
     if note is not None:
@@ -82,6 +86,8 @@ async def patch_file(
         file.is_public = is_public
     if status is not None:
         file.status = status
+    if rotation is not None:
+        file.rotation = rotation
     # await session.commit()
     return file
 
@@ -373,6 +379,12 @@ def _apply_catalog_filters(
     # Фильтр по публичности файла
     if params.public is not None:
         query = query.where(File.is_public == params.public)
+
+    # Фильтр по типу медиа: только фото / только видео
+    if params.media == MediaFilter.PHOTO:
+        query = query.where(File.type.in_(FileGroup.IMAGE.extensions))
+    elif params.media == MediaFilter.VIDEO:
+        query = query.where(File.type.in_(FileGroup.VIDEO.extensions))
 
     return query
 

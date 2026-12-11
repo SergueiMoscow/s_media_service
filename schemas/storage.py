@@ -48,8 +48,14 @@ class StorageListResponse(BaseModel):
 
 
 class FileGroup(Enum):
-    VIDEO = ('video', ['mp4', 'avi', 'mkv'])
-    IMAGE = ('image', ['tiff', 'jpg', 'png', 'jpeg'])
+    VIDEO = (
+        'video',
+        [
+            'mp4', 'm4v', 'mov', 'avi', 'mkv', 'webm', 'ogv',
+            '3gp', 'wmv', 'mpg', 'mpeg', 'mts', 'm2ts', 'vob', 'ts',
+        ],
+    )
+    IMAGE = ('image', ['tiff', 'tif', 'jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp'])
     DOC = ('doc', ['doc', 'docx', 'txt'])
 
     def __init__(self, value, extensions):
@@ -69,6 +75,29 @@ class FileGroup(Enum):
 
     def __str__(self):
         return self.value
+
+
+class MediaFilter(Enum):
+    """Фильтр листинга: всё медиа / только фото / только видео."""
+
+    ALL = 'all'
+    PHOTO = 'photo'
+    VIDEO = 'video'
+
+
+def media_extensions() -> tuple[str, ...]:
+    """Белый список расширений медиафайлов для листинга хранилища.
+
+    Пустой MEDIA_EXTENSIONS в настройках — фото + видео из FileGroup.
+    """
+    from common.settings import settings
+
+    raw = settings.MEDIA_EXTENSIONS.strip()
+    if raw:
+        return tuple(
+            ext.strip().lstrip('.').lower() for ext in raw.split(',') if ext.strip()
+        )
+    return tuple(FileGroup.IMAGE.extensions + FileGroup.VIDEO.extensions)
 
 
 class Emoji(Enum):
@@ -95,6 +124,7 @@ class StorageFile(BaseModel):
     updated: datetime
     group: FileGroup | None = None
     # Data from DB
+    rotation: int = 0  # Ручной поворот фото: 0/90/180/270 (по часовой)
     note: str | None = None
     note_is_personal: bool = False
     is_public: bool = False

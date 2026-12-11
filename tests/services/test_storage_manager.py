@@ -4,6 +4,8 @@ from unittest import mock
 
 import pytest
 
+from common.settings import settings
+from schemas.storage import MediaFilter
 from services.storage_content import get_storages_summary_service
 from services.storage_manager import FolderManager, OrderFolder
 
@@ -15,6 +17,49 @@ async def test_folder_count_and_size(created_temp_storage_folder):
     assert content.folders_count.total == created_temp_storage_folder.folders_count
     assert content.files_count.total == created_temp_storage_folder.files_count
     assert content.size == created_temp_storage_folder.size
+
+
+@pytest.fixture
+def media_folder(tmp_path):
+    for name in ('photo.jpg', 'clip.mov', 'video.mp4', 'report.ppt', 'thumbs.db', 'check.crc'):
+        (tmp_path / name).write_bytes(b'x')
+    (tmp_path / 'nested').mkdir()
+    (tmp_path / 'nested' / 'deep.png').write_bytes(b'x')
+    (tmp_path / 'nested' / 'notes.txt').write_bytes(b'x')
+    return tmp_path
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_folder_content_hides_non_media(media_folder):
+    folder = FolderManager(str(media_folder))
+    content = await folder.get_folder_content()
+    assert {file.name for file in content.files} == {'photo.jpg', 'clip.mov', 'video.mp4'}
+    assert content.files_count.direct == 3
+    assert content.files_count.total == 4  # + nested/deep.png
+    assert content.size == 4  # размер только медиафайлов
+
+
+@pytest.mark.usefixtures('apply_migrations')
+@pytest.mark.parametrize(
+    'media, expected',
+    [
+        (MediaFilter.PHOTO, {'photo.jpg'}),
+        (MediaFilter.VIDEO, {'clip.mov', 'video.mp4'}),
+    ],
+)
+async def test_folder_content_media_filter(media_folder, media, expected):
+    folder = FolderManager(str(media_folder), media=media)
+    content = await folder.get_folder_content()
+    assert {file.name for file in content.files} == expected
+    assert content.files_count.direct == len(expected)
+
+
+@pytest.mark.usefixtures('apply_migrations')
+async def test_folder_content_custom_extensions(media_folder, monkeypatch):
+    monkeypatch.setattr(settings, 'MEDIA_EXTENSIONS', 'jpg, ppt')
+    folder = FolderManager(str(media_folder))
+    content = await folder.get_folder_content()
+    assert {file.name for file in content.files} == {'photo.jpg', 'report.ppt'}
 
 
 async def test_get_storages_summary(storage):
