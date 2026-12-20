@@ -1,5 +1,6 @@
 services:
   s_media_service:
+    container_name: s_media_service_app
     build:
       context: .
       dockerfile: Dockerfile
@@ -13,6 +14,7 @@ services:
     restart: always
 
   db:
+    container_name: s_media_service_db
     image: pgvector/pgvector:pg16
     ports:
       - "127.0.0.1:5432:5432"
@@ -25,6 +27,7 @@ services:
     restart: always
 
   migrations:
+    container_name: s_media_service_migrations
     build:
       context: .
     command: bash -c 'while !</dev/tcp/db/5432; do sleep 1; done; alembic upgrade head'
